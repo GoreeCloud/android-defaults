@@ -42,9 +42,9 @@ class MainActivity : ComponentActivity() {
                         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
                             Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Text("Install a package", style = MaterialTheme.typography.titleLarge)
-                                Text("Single APK · Local processing · Android confirmation")
-                                Button(onClick = { picker.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) },
-                                    enabled = !state.busy && !state.active, modifier = Modifier.fillMaxWidth()) { Text("Choose APK") }
+                                Text("APK installation · Read-only archive inventory · Local processing")
+                                Button(onClick = { picker.launch(arrayOf("*/*")) },
+                                    enabled = !state.busy && !state.active, modifier = Modifier.fillMaxWidth()) { Text("Choose package") }
                             }
                         }
                         if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -78,6 +78,23 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         }
+                        state.archive?.let { a ->
+                            Card {
+                                Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text("Archive inventory", style = MaterialTheme.typography.titleLarge)
+                                    Text(a.inventory.kind.label, style = MaterialTheme.typography.titleMedium)
+                                    Text("Files: " + a.inventory.fileCount + " · APK candidates: " + a.inventory.apkCandidates)
+                                    Text("Archive size: " + a.receipt.size + " bytes")
+                                    Text("Declared expanded size: " + a.inventory.declaredExpandedBytes + " bytes")
+                                    Text("Format markers: " + a.inventory.markers.joinToString().ifEmpty { "None recognized" })
+                                    Text("SHA-256", style = MaterialTheme.typography.labelLarge)
+                                    SelectionContainer { Text(a.receipt.sha256, style = MaterialTheme.typography.bodySmall) }
+                                    Text("Markers are hints only. Nested packages, actual expanded sizes, signatures and device targeting have not been verified. Nothing was extracted or installed.")
+                                    OutlinedButton(onClick = { InstallController.clear(applicationContext) },
+                                        modifier = Modifier.fillMaxWidth()) { Text("Clear inventory") }
+                                }
+                            }
+                        }
                         if (state.active) {
                             OutlinedButton(onClick = { InstallController.checkUnresolved(applicationContext) }) { Text("Check session status") }
                             OutlinedButton(onClick = { cancelDialog = true }) { Text("Request cancellation") }
@@ -90,10 +107,10 @@ class MainActivity : ComponentActivity() {
                         if (state.pending) Button(onClick = {
                             launchError = !InstallController.continueConfirmation(applicationContext)
                         }, modifier = Modifier.fillMaxWidth()) { Text("Continue to Android confirmation") }
-                        if (!state.active && !state.busy && state.preview == null && state.message != "Choose one APK to inspect.")
+                        if (!state.active && !state.busy && state.preview == null && state.archive == null && state.message != "Choose an APK or package archive to inspect.")
                             OutlinedButton(onClick = { InstallController.clear(applicationContext) }) { Text("Dismiss status") }
                         HorizontalDivider()
-                        Text("Development preview · Only single APKs. Split archives, full signature analysis, history and advanced modes are not implemented.",
+                        Text("Development preview · Only single APKs can request installation. Archive inventory is read-only; split selection, full signature analysis, history and advanced modes are not implemented.",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }

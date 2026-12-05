@@ -14,6 +14,8 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -115,6 +117,36 @@ class InstallerDeviceTest {
             assertTrue(shell("pm path " + fixture).contains("package:"))
         }
         file.delete()
+    }
+
+    @Test fun archiveInventoryNeverCreatesInstallSession() {
+        requireDisposable()
+        val dir = File(context.cacheDir, "test-import").apply { mkdirs() }
+        val file = File(dir, "inventory.zip")
+        try {
+            ZipOutputStream(file.outputStream()).use { out ->
+                for (name in listOf("toc.pb", "splits/base.apk", "splits/config.apk")) {
+                    out.putNextEntry(ZipEntry(name))
+                    out.write(byteArrayOf(1, 2, 3))
+                    out.closeEntry()
+                }
+            }
+            val uri = FileProvider.getUriForFile(context, context.packageName + ".test-fixture", file)
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity { InstallController.import(context, uri) }
+                await("read-only archive inventory") { InstallController.state.value.archive != null }
+                val inventory = InstallController.state.value.archive!!.inventory
+                assertEquals(ArchiveKind.BUNDLETOOL, inventory.kind)
+                assertEquals(2, inventory.apkCandidates)
+                assertNull(InstallController.state.value.preview)
+                assertTrue(context.packageManager.packageInstaller.mySessions.isEmpty())
+                assertTrue(File(context.cacheDir, "apk-stage").listFiles().orEmpty().isEmpty())
+                // Even a direct controller install request cannot use an inventory-only import.
+                scenario.onActivity { InstallController.install(context) }
+                assertTrue(context.packageManager.packageInstaller.mySessions.isEmpty())
+                scenario.onActivity { InstallController.clear(context) }
+            }
+        } finally { file.delete() }
     }
 
     private fun clickSystemButton(label: String) {
