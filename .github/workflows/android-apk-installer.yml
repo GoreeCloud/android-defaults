@@ -20,10 +20,15 @@ jobs:
   apk-installer:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      artifact-id: ${{ steps.handoff.outputs.artifact-id }}
+      manifest-sha256: ${{ steps.bundle.outputs.manifest-sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Reject malformed CI bundles offline
+        run: python3 apk-installer/ci/test_verify_ci_bundle.py
       - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad
         with:
           distribution: temurin
@@ -35,19 +40,38 @@ jobs:
         with:
           packages: platform-tools
       - run: sdkmanager --install "platforms;android-37.1" "build-tools;36.0.0"
-      - name: Verify independently signed inert test fixture
+      - name: Prepare independently signed inert test fixture
         run: |
-          fixture_dir="$(mktemp -d)"
-          trap 'rm -rf "$fixture_dir"' EXIT
-          bash apk-installer/ci/build-fixture.sh "$fixture_dir/fixture.apk"
+          umask 077
+          mkdir "$RUNNER_TEMP/gc-apk-bundle"
+          bash apk-installer/ci/build-fixture.sh "$RUNNER_TEMP/gc-apk-bundle/fixture.apk"
       - name: Unit tests, debug and instrumentation compile, and lint
         working-directory: apk-installer
         run: gradle :app:testDebugUnitTest :gc-ui-compose:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug --no-daemon
-      - name: Verify debug APK signature and digest
+      - name: Verify and seal disposable CI APK bundle
+        id: bundle
         run: |
-          apk=apk-installer/app/build/outputs/apk/debug/app-debug.apk
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$apk"
-          sha256sum "$apk"
+          set -euo pipefail
+          umask 077
+          bundle="$RUNNER_TEMP/gc-apk-bundle"
+          cp apk-installer/app/build/outputs/apk/debug/app-debug.apk "$bundle/app.apk"
+          cp apk-installer/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk "$bundle/test.apk"
+          printf '%s\n' "$GITHUB_SHA" > "$bundle/source-commit"
+          printf '%s\n' "$GITHUB_RUN_ID" > "$bundle/run-id"
+          (cd "$bundle"; sha256sum app.apk test.apk fixture.apk source-commit run-id > SHA256SUMS)
+          digest=$(sha256sum "$bundle/SHA256SUMS" | cut -d' ' -f1)
+          bash apk-installer/ci/verify-ci-bundle.sh "$bundle" "$digest"
+          printf 'manifest-sha256=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+      - name: Upload same-run disposable test APKs
+        id: handoff
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: apk-installer-ci-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gc-apk-bundle/
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+          overwrite: false
 
   apk-installer-emulator:
     needs: apk-installer
@@ -61,19 +85,34 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
-        with:
-          gradle-version: '9.4.1'
       - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
         with:
           packages: platform-tools
-      - run: sdkmanager --install "platforms;android-37.1" "build-tools;36.0.0"
+      - run: sdkmanager --install "build-tools;36.0.0"
+      - name: Require prerequisite artifact identity
+        env:
+          BUNDLE_ID: ${{ needs.apk-installer.outputs.artifact-id }}
+          BUNDLE_DIGEST: ${{ needs.apk-installer.outputs.manifest-sha256 }}
+        run: |
+          [[ "$BUNDLE_ID" =~ ^[1-9][0-9]*$ && "$BUNDLE_DIGEST" =~ ^[0-9a-f]{64}$ ]]
+      - name: Download exact same-run test APK bundle
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          artifact-ids: ${{ needs.apk-installer.outputs.artifact-id }}
+          path: ${{ runner.temp }}/gc-apk-input
+          digest-mismatch: error
+      - name: Verify prerequisite bundle before allocating emulator
+        env:
+          BUNDLE_DIGEST: ${{ needs.apk-installer.outputs.manifest-sha256 }}
+        run: bash apk-installer/ci/verify-ci-bundle.sh "$RUNNER_TEMP/gc-apk-input" "$BUNDLE_DIGEST"
       - name: Enable KVM on disposable hosted runner
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Native APK installation qualification
+        env:
+          GC_APK_BUNDLE_DIGEST: ${{ needs.apk-installer.outputs.manifest-sha256 }}
         uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
           api-level: 35
