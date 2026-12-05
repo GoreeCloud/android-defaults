@@ -253,6 +253,12 @@ class InstallerDeviceTest {
             awaitResumed()
             await("Open-with import") { InstallController.state.value.preview?.packageName == fixture }
             assertTrue(InstallController.state.value.preview!!.receipt.size > 0L)
+            val inspected = InstallController.state.value.preview!!
+            assertEquals(emptyList<String>(), inspected.incomingPermissions)
+            assertNull("Uninstalled fixture has no installed snapshot", inspected.installedPermissions)
+            assertNull(comparePermissionRequests(inspected.incomingPermissions, inspected.installedPermissions))
+            checkpoint("Inert fixture reports no requests and unavailable installed snapshot")
+
             await("installation source denied") { !context.packageManager.canRequestPackageInstalls() }
             onResumedActivity { InstallController.install(context) }
             assertTrue(InstallController.state.value.message.contains("Allow APK Installer"))
