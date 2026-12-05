@@ -73,7 +73,11 @@ class MainActivity : ComponentActivity() {
                                     else -> "PACKAGE REVIEW"
                                 })
                                 if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                                Text(state.message, style = MaterialTheme.typography.bodyLarge)
+                                Text(state.message, style = if (terminalResult) MaterialTheme.typography.titleLarge
+                                    else MaterialTheme.typography.bodyLarge,
+                                    color = if (terminalResult && state.message == "Android reported successful installation.")
+                                        MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                    modifier = if (terminalResult) Modifier.semantics { heading() } else Modifier)
                                 state.subject?.let { submitted ->
                                     HorizontalDivider()
                                     SectionLabel("SUBMITTED PACKAGE")
@@ -84,7 +88,7 @@ class MainActivity : ComponentActivity() {
                                     }
                                     DetailLine("Requested version", submitted.version)
                                     submitted.versionCode?.let { DetailLine("Requested version code", it.toString()) }
-                                    Text("Recorded from the submitted APK. Not a fresh installed-version or signature check.",
+                                    Text("Submitted APK metadata; installed version and signature are not rechecked.",
                                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 if (emptyReview) {
@@ -128,8 +132,7 @@ class MainActivity : ComponentActivity() {
                                     Text("Snapshot at import. Version comparison does not verify signatures or authorize replacement.",
                                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     DetailLine("File size", Formatter.formatFileSize(this@MainActivity, p.receipt.size))
-                                    DetailLine("Minimum Android API", p.minSdk.toString())
-                                    DetailLine("Target API", p.targetSdk.toString())
+                                    DeviceMatchReview(p)
                                     HorizontalDivider()
                                     Fingerprint(p.receipt.sha256)
                                     Text("Hash identifies the imported bytes, not publisher trust or malware safety.",
@@ -323,4 +326,27 @@ private fun PermissionReview(preview: PackagePreview) {
             }
         }
     }
+}
+
+@Composable
+private fun DeviceMatchReview(preview: PackagePreview) {
+    val sdk = android.os.Build.VERSION.SDK_INT
+    val abis = android.os.Build.SUPPORTED_ABIS.toList()
+    HorizontalDivider()
+    SectionLabel("DEVICE COMPATIBILITY")
+    DetailLine("Device Android API", sdk.toString())
+    DetailLine("Minimum Android API", preview.minSdk.toString())
+    DetailLine("Target API", preview.targetSdk.toString())
+    Text(if (preview.minSdk <= sdk) "Minimum Android API requirement met." else "Minimum Android API requirement not met.",
+        style = MaterialTheme.typography.bodySmall)
+    DetailLine("Device architectures", abis.joinToString().ifEmpty { "Unavailable" })
+    DetailLine("APK architecture hints", preview.nativeAbis?.joinToString()?.ifEmpty { "None in standard library paths" } ?: "Unavailable")
+    Text(when (compareDeviceAbis(preview.nativeAbis, abis)) {
+        AbiMatch.NO_STANDARD_LIBRARIES -> "No standard native libraries found; other native code may exist."
+        AbiMatch.OVERLAP -> "At least one standard library architecture matches this device."
+        AbiMatch.NO_OVERLAP -> "No matching standard library architecture found. Android may reject installation."
+        AbiMatch.UNAVAILABLE -> "Architecture comparison unavailable."
+    }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text("Path-based hints only. Native binaries, required features, splits, signatures and Android policy are not verified here.",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
