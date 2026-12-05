@@ -35,6 +35,11 @@ jobs:
         with:
           packages: platform-tools
       - run: sdkmanager --install "platforms;android-37.1" "build-tools;36.0.0"
+      - name: Verify independently signed inert test fixture
+        run: |
+          fixture_dir="$(mktemp -d)"
+          trap 'rm -rf "$fixture_dir"' EXIT
+          bash apk-installer/ci/build-fixture.sh "$fixture_dir/fixture.apk"
       - name: Unit tests, debug compile and lint
         working-directory: apk-installer
         run: gradle :app:testDebugUnitTest :gc-ui-compose:testDebugUnitTest :app:assembleDebug :app:lintDebug --no-daemon
