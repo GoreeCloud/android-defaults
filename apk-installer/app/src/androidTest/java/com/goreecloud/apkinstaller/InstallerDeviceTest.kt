@@ -47,15 +47,51 @@ class InstallerDeviceTest {
         instrumentation.sendStatus(2, Bundle().apply { putString("stream", "\nGC_APK_CHECKPOINT: $label\n") })
     }
 
-    private fun awaitResumed(scenario: ActivityScenario<MainActivity>, afterSuccess: Boolean = false) {
-        await("Installer activity resumed") {
-            if (scenario.state == Lifecycle.State.RESUMED) true
-            else {
-                // Some system installers show a final success page. Dismiss only its
-                // exact Done control, and only after independently verifying success.
-                if (afterSuccess) tryClickSystemButton("Done")
-                false
-            }
+    private fun awaitResumed(scenario: ActivityScenario<MainActivity>) {
+        await("Installer activity resumed") { scenario.state == Lifecycle.State.RESUMED }
+    }
+
+    // Android owns the completion screen. Automatic resumption is not guaranteed.
+    // Model a user's explicit return through the launcher only after the real success
+    // callback and package-manager corroboration, never to grant installation consent.
+    private fun returnAfterSuccess(scenario: ActivityScenario<MainActivity>, originalTask: Int) {
+        requireDisposable()
+        val deadline = SystemClock.elapsedRealtime() + 5000L
+        var dismissed = false
+        while (scenario.state != Lifecycle.State.RESUMED && SystemClock.elapsedRealtime() < deadline) {
+            if (!dismissed) dismissed = tryClickSystemButton("Done")
+            SystemClock.sleep(200)
+        }
+        if (scenario.state == Lifecycle.State.RESUMED) {
+            checkpoint(if (dismissed) "Returned after system Done" else "Returned automatically")
+        } else {
+            // Bring only our existing task/activity forward; no data URI, install
+            // action, force-stop, task clearing, or manipulation of the system installer.
+            val flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            val result = shell("am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f " +
+                flags + " -n " + context.packageName + "/.MainActivity")
+            assertFalse("Explicit launcher return failed", result.contains("Error:", ignoreCase = true))
+            checkpoint("Explicit launcher return requested")
+            awaitResumed(scenario)
+        }
+        scenario.onActivity {
+            assertEquals("Return must retain the original installer task", originalTask, it.taskId)
+            assertFalse("Returned activity must not be finishing", it.isFinishing)
+        }
+        val success = "Android reported successful installation."
+        await("No outstanding installer sessions after return") { context.packageManager.packageInstaller.mySessions.isEmpty() }
+        val state = InstallController.state.value
+        assertEquals(success, state.message)
+        assertFalse(state.active || state.busy || state.pending)
+        assertNull(state.preview)
+        val prefs = context.getSharedPreferences("install_session", Context.MODE_PRIVATE)
+        assertEquals(success, prefs.getString("status", null))
+        assertFalse(prefs.contains("id") || prefs.contains("token") || prefs.contains("awaiting_confirmation"))
+        assertTrue(shell("pm path " + fixture).contains("package:"))
+        await("Success message visible in installer") {
+            val root = instrumentation.uiAutomation.rootInActiveWindow ?: return@await false
+            root.packageName?.toString() == context.packageName &&
+                root.findAccessibilityNodeInfosByText(success).any { it.text?.toString() == success && it.isVisibleToUser }
         }
     }
     private fun requireDisposable() {
@@ -106,6 +142,8 @@ class InstallerDeviceTest {
         try {
             ActivityScenario.launch<MainActivity>(view).use { scenario ->
                 try {
+                    var originalTask = -1
+                    scenario.onActivity { originalTask = it.taskId }
                     await("Open-with import") { InstallController.state.value.preview?.packageName == fixture }
                     assertTrue(InstallController.state.value.preview!!.receipt.size > 0L)
                     await("installation source denied") { !context.packageManager.canRequestPackageInstalls() }
@@ -143,7 +181,7 @@ class InstallerDeviceTest {
                     }
                     assertTrue(shell("pm path " + fixture).contains("package:"))
                     checkpoint("Success corroborated by package manager")
-                    awaitResumed(scenario, afterSuccess = true)
+                    returnAfterSuccess(scenario, originalTask)
                     checkpoint("Ready for activity teardown")
                 } catch (failure: Throwable) {
                     // Preserve evidence of a functional failure even if scenario.close also fails.
