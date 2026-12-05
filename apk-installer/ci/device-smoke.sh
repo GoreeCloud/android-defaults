@@ -13,6 +13,8 @@ serial="$(goreecloud_require_disposable_emulator 35)"
 adb_target=(adb -s "$serial")
 fixture=com.goreecloud.apkinstaller.fixture
 pkg=com.goreecloud.apkinstaller
+bundle="${RUNNER_TEMP:?}/gc-apk-input"
+bash apk-installer/ci/verify-ci-bundle.sh "$bundle" "${GC_APK_BUNDLE_DIGEST:?}"
 work="$(mktemp -d)"
 cleanup() {
   "${adb_target[@]}" shell rm -f /data/local/tmp/gc-apk-installer-fixture.apk >/dev/null 2>&1 || true
@@ -28,11 +30,9 @@ if "${adb_target[@]}" shell pm path "$pkg" | grep -q '^package:'; then
   echo "Installer already present; refusing mutation." >&2; exit 2
 fi
 trap cleanup EXIT
-gradle -p apk-installer :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon --stacktrace
-bash apk-installer/ci/build-fixture.sh "$work/fixture.apk"
-"${adb_target[@]}" push "$work/fixture.apk" /data/local/tmp/gc-apk-installer-fixture.apk
-"${adb_target[@]}" install -t apk-installer/app/build/outputs/apk/debug/app-debug.apk
-"${adb_target[@]}" install -t apk-installer/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+"${adb_target[@]}" push "$bundle/fixture.apk" /data/local/tmp/gc-apk-installer-fixture.apk
+"${adb_target[@]}" install -t "$bundle/app.apk"
+"${adb_target[@]}" install -t "$bundle/test.apk"
 "${adb_target[@]}" shell appops set --user 0 "$pkg" REQUEST_INSTALL_PACKAGES deny
 "${adb_target[@]}" shell am instrument -w -r -e disposableEmulator true -e class com.goreecloud.apkinstaller.InstallerDeviceTest "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$work/results.txt"
 grep -q 'OK (4 tests)' "$work/results.txt"
