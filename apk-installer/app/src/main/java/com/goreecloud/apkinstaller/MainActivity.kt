@@ -1,0 +1,234 @@
+package com.goreecloud.apkinstaller
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.provider.Settings
+import android.text.format.Formatter
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import com.goreecloud.ui.material3.GoreeAccent
+import com.goreecloud.ui.material3.GoreeCloudExpressiveTheme
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        InstallController.initialize(applicationContext)
+        if (savedInstanceState == null) receivePackage(intent)
+        setContent {
+            GoreeCloudExpressiveTheme(accent = GoreeAccent.Moss) {
+                val state by InstallController.state.collectAsState()
+                val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+                    if (uri != null) InstallController.import(applicationContext, uri)
+                }
+                val choosePackage = { picker.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) }
+                var launchError by remember { mutableStateOf(false) }
+                var cancelDialog by remember { mutableStateOf(false) }
+                val idle = !state.busy && !state.active
+                val emptyReview = idle && state.preview == null &&
+                    state.message == "Choose one APK to inspect."
+                val terminalResult = idle && state.preview == null &&
+                    (state.message == "Android reported successful installation." ||
+                        state.message.startsWith("Android reported installation failure or cancellation"))
+                val install = {
+                    launchError = false
+                    if (!packageManager.canRequestPackageInstalls()) {
+                        InstallController.install(applicationContext)
+                        launchError = runCatching { startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:" + packageName))) }.isFailure
+                    } else InstallController.install(applicationContext)
+                }
+                Surface(Modifier.fillMaxSize()) {
+                    Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
+                        Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().fillMaxHeight()) {
+                            Column(Modifier.weight(1f).fillMaxWidth()
+                                .verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Text("APK Installer", modifier = Modifier.semantics { heading() },
+                                    style = MaterialTheme.typography.headlineMedium)
+                                Text("Inspect first. Install on your terms.", style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                HorizontalDivider()
+                                SectionLabel(when {
+                                    state.active -> "INSTALLATION STATUS"
+                                    state.busy -> "INSPECTING"
+                                    terminalResult -> "INSTALLATION RESULT"
+                                    else -> "PACKAGE REVIEW"
+                                })
+                                if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                                Text(state.message, style = MaterialTheme.typography.bodyLarge)
+                                if (emptyReview) {
+                                    Spacer(Modifier.height(8.dp))
+                                    Text("Review before you install", style = MaterialTheme.typography.headlineSmall,
+                                        modifier = Modifier.semantics { heading() })
+                                    ReviewStep("01", "Choose a package", "Browse device files or a connected document provider.")
+                                    ReviewStep("02", "Inspect its details", "Review the package ID, version, size and fingerprint.")
+                                    ReviewStep("03", "Decide in Android", "Installation requires your explicit confirmation.")
+                                    Text("Inspection runs locally. A file fingerprint does not establish publisher trust.",
+                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                if (terminalResult && state.message == "Android reported installation failure or cancellation (status 3).") {
+                                    Text("Installation stopped before completion. Choose the package again if you want to retry.",
+                                        style = MaterialTheme.typography.bodyMedium)
+                                }
+                                if (launchError) Text("Cannot open the Android confirmation or settings screen.",
+                                    color = MaterialTheme.colorScheme.error)
+                                state.preview?.let { p ->
+                                    HorizontalDivider()
+                                    SectionLabel("IMPORTED PACKAGE")
+                                    Text(p.label, modifier = Modifier.semantics { heading() },
+                                        style = MaterialTheme.typography.headlineSmall)
+                                    SelectionContainer {
+                                        Text(p.packageName, style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Text("Application name is supplied by the APK, not verified publisher identity.",
+                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    DetailLine("Version", p.version)
+                                    DetailLine("File size", Formatter.formatFileSize(this@MainActivity, p.receipt.size))
+                                    DetailLine("Minimum Android API", p.minSdk.toString())
+                                    DetailLine("Target API", p.targetSdk.toString())
+                                    HorizontalDivider()
+                                    Fingerprint(p.receipt.sha256)
+                                    Text("Hash identifies the imported bytes, not publisher trust or malware safety.",
+                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    TextButton(onClick = { InstallController.clear(applicationContext) },
+                                        enabled = idle) { Text("Clear package") }
+                                    TextButton(onClick = choosePackage, enabled = idle) { Text("Choose another APK") }
+                                }
+
+                                if (state.active) {
+                                    Text(if (state.pending) "Your decision is required" else "Waiting for Android",
+                                        style = MaterialTheme.typography.titleLarge,
+                                        modifier = Modifier.semantics { heading() })
+                                    Text(if (state.pending) "Continue to Android, then choose Install or Cancel in the system dialog."
+                                        else "Android controls the outcome. No second installation is started automatically.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    OutlinedButton(onClick = { InstallController.checkUnresolved(applicationContext) },
+                                        modifier = Modifier.fillMaxWidth()) { Text("Check session status") }
+                                    TextButton(onClick = { cancelDialog = true }) { Text("Request cancellation") }
+                                }
+                                if (idle && state.preview == null && state.message != "Choose one APK to inspect.") {
+                                    TextButton(onClick = { InstallController.clear(applicationContext) }) { Text("Dismiss status") }
+                                }
+                                HorizontalDivider()
+                                Text("Development preview · Single APK installation only. Split archives, signature analysis, history and advanced modes are not implemented.",
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            // One primary action stays reachable without scrolling through the fingerprint.
+                            HorizontalDivider()
+                            Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp)) {
+                                when {
+                                    state.pending -> Button(onClick = {
+                                        launchError = !InstallController.continueConfirmation(this@MainActivity)
+                                    }, modifier = Modifier.fillMaxWidth()) { Text("Continue to Android confirmation") }
+                                    state.preview != null && idle -> Button(onClick = install,
+                                        modifier = Modifier.fillMaxWidth()) { Text("Install") }
+                                    state.active || state.busy -> Text(
+                                        if (state.active) "Another package can be chosen after this session ends."
+                                        else "Package inspection in progress",
+                                        modifier = Modifier.fillMaxWidth(),
+                                        textAlign = TextAlign.Center,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    else -> Button(onClick = choosePackage, enabled = idle,
+                                        modifier = Modifier.fillMaxWidth()) { Text("Choose APK") }
+                                }
+                            }
+                        }
+                    }
+                }
+                if (cancelDialog) AlertDialog(onDismissRequest = { cancelDialog = false },
+                    title = { Text("Request cancellation?") },
+                    text = { Text("Only sessions owned by APK Installer are affected. Android determines whether cancellation is possible.") },
+                    confirmButton = { TextButton(onClick = {
+                        cancelDialog = false
+                        InstallController.requestCancellation(applicationContext)
+                    }) { Text("Request cancellation") } },
+                    dismissButton = { TextButton(onClick = { cancelDialog = false }) { Text("Keep waiting") } })
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        InstallController.refreshInstallPermission(applicationContext)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        receivePackage(intent)
+    }
+
+    private fun receivePackage(intent: Intent) {
+        val uri = runCatching { IncomingPackage.read(intent) }.getOrNull() ?: return
+        InstallController.import(applicationContext, uri)
+    }
+}
+
+@Composable
+private fun SectionLabel(text: String) {
+    Text(text, modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.primary)
+}
+
+@Composable
+private fun DetailLine(name: String, value: String) {
+    val fontScale = LocalDensity.current.fontScale
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (maxWidth >= 280.dp && fontScale <= 1.3f) {
+            Row(Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
+                Text(name, modifier = Modifier.weight(0.48f),
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                SelectionContainer(Modifier.weight(0.52f)) {
+                    Text(value, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.End,
+                        style = MaterialTheme.typography.bodyLarge)
+                }
+            }
+        } else {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(name, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                SelectionContainer { Text(value, style = MaterialTheme.typography.bodyLarge) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReviewStep(number: String, title: String, description: String) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalAlignment = Alignment.Top) {
+        Text(number, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(description, style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun Fingerprint(hash: String) {
+    SectionLabel("SHA-256 FINGERPRINT")
+    SelectionContainer { Text(hash, style = MaterialTheme.typography.bodySmall) }
+}

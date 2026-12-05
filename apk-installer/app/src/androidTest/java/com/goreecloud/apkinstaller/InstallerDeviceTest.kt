@@ -1,0 +1,309 @@
+package com.goreecloud.apkinstaller
+
+import android.content.ClipData
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.ParcelFileDescriptor
+import android.os.SystemClock
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.core.content.FileProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
+import java.io.File
+import java.util.ArrayDeque
+import java.util.concurrent.FutureTask
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class InstallerDeviceTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val context = instrumentation.targetContext
+    private val fixture = "com.goreecloud.apkinstaller.fixture"
+    private val mime = IncomingPackage.APK_MIME
+
+    private fun shell(command: String): String =
+        ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command))
+            .bufferedReader().use { it.readText() }
+
+    private fun await(label: String, timeout: Long = 45000L, condition: () -> Boolean) {
+        val end = SystemClock.elapsedRealtime() + timeout
+        while (SystemClock.elapsedRealtime() < end) {
+            if (condition()) {
+                checkpoint(label)
+                return
+            }
+            SystemClock.sleep(200)
+        }
+        checkpoint("Timeout lifecycle: " + lifecycleSummary())
+        fail("Timed out: " + label + "; state=" + InstallController.state.value.message)
+    }
+    // Only fixed synthetic test-stage labels are emitted, never URI or session tokens.
+    private fun checkpoint(label: String) {
+        instrumentation.sendStatus(2, Bundle().apply { putString("stream", "\nGC_APK_CHECKPOINT: $label\n") })
+    }
+
+    private fun <T> main(block: () -> T): T {
+        val task = FutureTask<T> { block() }
+        instrumentation.runOnMainSync(task)
+        return task.get()
+    }
+
+    // Observe all installer activity instances, rather than binding the multi-activity
+    // workflow to the original ActivityScenario. Queries must run on the main thread.
+    private fun activities(stage: Stage): List<MainActivity> =
+        ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(stage).filterIsInstance<MainActivity>()
+
+    private fun resumed(): Boolean = main {
+        activities(Stage.RESUMED).any { !it.isFinishing && !it.isDestroyed }
+    }
+
+    private fun lifecycleSummary(): String {
+        val counts = main {
+            Stage.values().joinToString(",") { stage -> stage.name + "=" + activities(stage).size }
+        }
+        val owner = instrumentation.uiAutomation.rootInActiveWindow?.packageName?.toString()
+        val category = when {
+            owner == context.packageName -> "installer"
+            owner in systemInstallers -> "android-installer"
+            owner == null -> "unavailable"
+            else -> "other"
+        }
+        return counts + "; foreground=" + category
+    }
+
+    private fun awaitResumed() {
+        await("Installer activity resumed") { resumed() }
+    }
+
+    private fun continueFromFocusedInstaller() {
+        await("Installer window focused before confirmation") {
+            main { activities(Stage.RESUMED).any { !it.isFinishing && !it.isDestroyed && it.hasWindowFocus() } } &&
+                instrumentation.uiAutomation.rootInActiveWindow?.packageName?.toString() == context.packageName
+        }
+        onResumedActivity {
+            assertTrue("Confirmation must originate from a focused installer", it.hasWindowFocus())
+            assertTrue(InstallController.continueConfirmation(it))
+        }
+    }
+
+    // Compose virtual nodes may not implement platform text search. Traverse the
+    // bounded live accessibility tree instead; require visible exact UI text.
+    private fun visibleStatus(label: String): Boolean {
+        val root = instrumentation.uiAutomation.rootInActiveWindow ?: return false
+        if (root.packageName?.toString() != context.packageName) return false
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var visited = 0
+        while (queue.isNotEmpty() && visited < 512) {
+            val node = queue.removeFirst()
+            visited++
+            if (node.packageName?.toString() != context.packageName) continue
+            if (node.isVisibleToUser && (node.text?.toString() == label ||
+                    node.contentDescription?.toString() == label)) return true
+            for (i in 0 until node.childCount) {
+                if (visited + queue.size >= 512) break
+                node.getChild(i)?.let { queue.addLast(it) }
+            }
+        }
+        return false
+    }
+
+    private fun onResumedActivity(block: (MainActivity) -> Unit) {
+        awaitResumed()
+        main {
+            val current = activities(Stage.RESUMED).filter { !it.isFinishing && !it.isDestroyed }
+            assertEquals("Exactly one resumed installer activity required", 1, current.size)
+            block(current.single())
+        }
+    }
+
+    // All MainActivity instances are owned by this fresh disposable test; never
+    // finish Android's installer UI or another application.
+    private fun finishTestActivities() {
+        requireDisposable()
+        main {
+            Stage.values().filter { it != Stage.DESTROYED }.flatMap { activities(it) }
+                .distinct().filter { !it.isFinishing && !it.isDestroyed }.forEach { it.finish() }
+        }
+        await("Installer activity teardown") {
+            main { Stage.values().filter { it != Stage.DESTROYED }.all { activities(it).isEmpty() } }
+        }
+    }
+
+    // Only after the real callback and package-manager proof: observe natural return
+    // or model a normal launcher selection. No task clearing or forced foreground
+    // behavior in production. Require the real foreground UI and persistent result.
+    private fun returnAfterSuccess() {
+        requireDisposable()
+        val deadline = SystemClock.elapsedRealtime() + 5000L
+        var dismissed = false
+        while (!resumed() && SystemClock.elapsedRealtime() < deadline) {
+            if (!dismissed) dismissed = tryClickSystemButton("Done")
+            SystemClock.sleep(200)
+        }
+        if (resumed()) {
+            checkpoint(if (dismissed) "Returned after system Done" else "Returned automatically")
+        } else {
+            checkpoint("Before launcher return: " + lifecycleSummary())
+            val result = shell("am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n " +
+                context.packageName + "/.MainActivity")
+            assertFalse("Explicit launcher return failed", result.contains("Error:", ignoreCase = true))
+            checkpoint("After launcher return: " + lifecycleSummary())
+            awaitResumed()
+        }
+        onResumedActivity { assertFalse("Returned activity must not be finishing", it.isFinishing) }
+        val success = "Android reported successful installation."
+        await("No outstanding installer sessions after return") { context.packageManager.packageInstaller.mySessions.isEmpty() }
+        val state = InstallController.state.value
+        assertEquals(success, state.message)
+        assertFalse(state.active || state.busy || state.pending)
+        assertNull(state.preview)
+        val prefs = context.getSharedPreferences("install_session", Context.MODE_PRIVATE)
+        assertEquals(success, prefs.getString("status", null))
+        assertFalse(prefs.contains("id") || prefs.contains("token") || prefs.contains("awaiting_confirmation"))
+        assertTrue(shell("pm path " + fixture).contains("package:"))
+        await("Success message visible in installer") { visibleStatus(success) }
+    }
+    private fun requireDisposable() {
+        assertEquals("true", InstrumentationRegistry.getArguments().getString("disposableEmulator"))
+        assertTrue("Disposable emulator only", Build.HARDWARE.contains("ranchu") || Build.HARDWARE.contains("goldfish"))
+        assertEquals("com.goreecloud.apkinstaller", context.packageName)
+    }
+
+    @Test fun inboundIntentsAcceptOneGrantedContentUriOnly() {
+        val uri = Uri.parse("content://fixture.test/package.apk")
+        val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        assertEquals(uri, IncomingPackage.read(view))
+        assertNull(IncomingPackage.read(Intent(view).setDataAndType(Uri.parse("file:///tmp/package.apk"), mime)))
+        assertNull(IncomingPackage.read(Intent(view).setDataAndType(uri, "application/octet-stream")))
+        assertNull(IncomingPackage.read(Intent(view).setFlags(0)))
+        val send = Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        assertEquals(uri, IncomingPackage.read(send))
+        val clip = ClipData.newRawUri("fixture", uri).apply { addItem(ClipData.Item(uri)) }
+        assertNull(IncomingPackage.read(Intent(send).apply { clipData = clip }))
+        assertNull(IncomingPackage.read(Intent(send).setAction(Intent.ACTION_SEND_MULTIPLE)))
+    }
+
+    @Test fun systemHeldConfirmationTicketCanBeFoundAndCancelled() {
+        val id = 60124
+        val token = "fixture-" + SystemClock.elapsedRealtime()
+        val next = Intent(context, MainActivity::class.java)
+        val first = ConfirmationTicket.create(context, id, token, next)
+        try {
+            assertEquals(first, ConfirmationTicket.find(context, id, token))
+            assertNull(ConfirmationTicket.find(context, id, token + "-different"))
+        } finally { ConfirmationTicket.cancel(context, id, token) }
+        assertNull(ConfirmationTicket.find(context, id, token))
+        // This test does not send a fake confirmation or alter a real installation session.
+    }
+
+    @Test fun syntheticApkPermissionDenialCancelAndInstall() {
+        requireDisposable()
+        assertFalse("Fixture must not be installed initially", shell("pm path " + fixture).contains("package:"))
+        val dir = File(context.cacheDir, "test-import").apply { mkdirs() }
+        val file = File(dir, "fixture.apk")
+        ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand("cat /data/local/tmp/gc-apk-installer-fixture.apk")).use { input ->
+            file.outputStream().use { output -> copyBounded(input, output, 2L * 1024 * 1024) }
+        }
+        val uri = FileProvider.getUriForFile(context, context.packageName + ".test-fixture", file)
+        val view = Intent(Intent.ACTION_VIEW).setClass(context, MainActivity::class.java)
+            .setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        var primaryFailure: Throwable? = null
+        try {
+            assertFalse("Fresh test must not have a resumed installer", resumed())
+            context.startActivity(view)
+            awaitResumed()
+            await("Open-with import") { InstallController.state.value.preview?.packageName == fixture }
+            assertTrue(InstallController.state.value.preview!!.receipt.size > 0L)
+            await("installation source denied") { !context.packageManager.canRequestPackageInstalls() }
+            onResumedActivity { InstallController.install(context) }
+            assertTrue(InstallController.state.value.message.contains("Allow APK Installer"))
+            assertTrue(context.packageManager.packageInstaller.mySessions.isEmpty())
+            checkpoint("Denied source created no session")
+            shell("appops set --user 0 " + context.packageName + " REQUEST_INSTALL_PACKAGES allow")
+            await("installation source allowed") { context.packageManager.canRequestPackageInstalls() }
+            val previewAfterDenial = InstallController.state.value.preview
+            onResumedActivity { InstallController.refreshInstallPermission(context) }
+            assertTrue(InstallController.state.value.message.startsWith("Installation source allowed."))
+            assertEquals(previewAfterDenial, InstallController.state.value.preview)
+            assertFalse(InstallController.state.value.active || InstallController.state.value.busy)
+            assertTrue(context.packageManager.packageInstaller.mySessions.isEmpty())
+            checkpoint("Permission refresh preserved preview and created no session")
+
+            onResumedActivity { InstallController.install(context) }
+            await("first native confirmation ticket") { InstallController.state.value.pending }
+            continueFromFocusedInstaller()
+            clickSystemButton("Cancel")
+            await("Android cancellation callback") { !InstallController.state.value.active && !InstallController.state.value.busy &&
+                InstallController.state.value.message.contains("failure or cancellation") }
+            assertFalse(shell("pm path " + fixture).contains("package:"))
+            checkpoint("Cancellation corroborated by package manager")
+            awaitResumed()
+
+            // A share import is still inspection-only and does not create an install session.
+            val send = Intent(Intent.ACTION_SEND).setClass(context, MainActivity::class.java).setType(mime)
+                .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            onResumedActivity { it.startActivity(send) }
+            await("share import") { InstallController.state.value.preview?.packageName == fixture }
+            assertTrue(context.packageManager.packageInstaller.mySessions.isEmpty())
+            checkpoint("Share import created no session")
+            onResumedActivity { InstallController.install(context) }
+            await("second native confirmation ticket") { InstallController.state.value.pending }
+            continueFromFocusedInstaller()
+            clickSystemButton("Install")
+            await("Android success callback") {
+                val state = InstallController.state.value
+                !state.active && !state.busy && state.message.contains("successful installation")
+            }
+            assertTrue(shell("pm path " + fixture).contains("package:"))
+            checkpoint("Success corroborated by package manager")
+            returnAfterSuccess()
+            checkpoint("Ready for activity teardown")
+        } catch (failure: Throwable) {
+            primaryFailure = failure
+            checkpoint("Functional test failed: " + failure.javaClass.simpleName)
+            throw failure
+        } finally {
+            try {
+                finishTestActivities()
+            } catch (cleanup: Throwable) {
+                val primary = primaryFailure
+                if (primary != null) primary.addSuppressed(cleanup) else throw cleanup
+            } finally {
+                file.delete()
+            }
+        }
+    }
+
+    private fun clickSystemButton(label: String) {
+        await("Android system " + label + " button") { tryClickSystemButton(label) }
+    }
+
+    private val systemInstallers = setOf("com.android.packageinstaller", "com.google.android.packageinstaller",
+        "com.android.permissioncontroller", "com.google.android.permissioncontroller")
+
+    private fun tryClickSystemButton(label: String): Boolean {
+        val root = instrumentation.uiAutomation.rootInActiveWindow ?: return false
+        if (root.packageName?.toString() !in systemInstallers) return false
+        val matches = root.findAccessibilityNodeInfosByText(label)
+        for (node in matches) {
+            if (!node.text?.toString().equals(label, ignoreCase = true)) continue
+            var current: AccessibilityNodeInfo? = node
+            while (current != null) {
+                if (current.isEnabled && current.isClickable && current.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                    return true
+                }
+                current = current.parent
+            }
+        }
+        return false
+    }
+}
