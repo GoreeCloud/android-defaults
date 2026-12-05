@@ -19,6 +19,8 @@ internal data class ScreenState(val busy: Boolean = false, val preview: PackageP
     val message: String = "Choose one APK to inspect.", val pending: Boolean = false, val active: Boolean = false)
 
 internal object InstallController {
+    private const val SOURCE_REQUIRED = "Allow APK Installer as an installation source in Android settings, then explicitly select Install again."
+    private const val SOURCE_ALLOWED = "Installation source allowed. Select Install to continue. Signature trust has not been established."
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val mutable = MutableStateFlow(ScreenState())
     val state = mutable.asStateFlow()
@@ -90,12 +92,24 @@ internal object InstallController {
             )
         }
     }
+    // Return from Android Settings changes eligibility only. Never submit a session here.
+    fun refreshInstallPermission(c: Context) {
+        val prior = mutable.value
+        if (prior.preview == null || prior.busy || prior.active || prior.pending) return
+        val allowed = c.packageManager.canRequestPackageInstalls()
+        if (allowed && prior.message == SOURCE_REQUIRED) {
+            mutable.value = prior.copy(message = SOURCE_ALLOWED)
+        } else if (!allowed && prior.message == SOURCE_ALLOWED) {
+            mutable.value = prior.copy(message = SOURCE_REQUIRED)
+        }
+    }
+
     fun install(c: Context) {
         val prior = mutable.value
         val preview = prior.preview ?: return
         if (prior.busy || prior.active) return
         if (!c.packageManager.canRequestPackageInstalls()) {
-            mutable.value = prior.copy(message = "Allow APK Installer as an installation source in Android settings, then explicitly select Install again.")
+            mutable.value = prior.copy(message = SOURCE_REQUIRED)
             return
         }
         val sessions = owned(c)

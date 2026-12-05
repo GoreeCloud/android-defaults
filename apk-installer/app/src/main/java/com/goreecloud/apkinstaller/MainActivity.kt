@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
+import android.text.format.Formatter
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -59,7 +60,7 @@ class MainActivity : ComponentActivity() {
                                             Text(p.packageName, style = MaterialTheme.typography.titleMedium)
                                             Text("Version: " + p.version)
                                             Text("Minimum API: " + p.minSdk + " · Target API: " + p.targetSdk)
-                                            Text("Size: " + p.receipt.size + " bytes")
+                                            Text("Size: " + Formatter.formatFileSize(this@MainActivity, p.receipt.size))
                                             Text("SHA-256", style = MaterialTheme.typography.labelLarge)
                                             Text(p.receipt.sha256, style = MaterialTheme.typography.bodySmall)
                                         }
@@ -100,6 +101,11 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+    override fun onResume() {
+        super.onResume()
+        InstallController.refreshInstallPermission(applicationContext)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
