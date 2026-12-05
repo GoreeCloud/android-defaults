@@ -18,6 +18,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -40,6 +42,10 @@ class MainActivity : ComponentActivity() {
                 var launchError by remember { mutableStateOf(false) }
                 var cancelDialog by remember { mutableStateOf(false) }
                 val idle = !state.busy && !state.active
+                val emptyReview = idle && state.preview == null &&
+                    state.message == "Choose one APK to inspect."
+                val terminalResult = idle && state.preview == null &&
+                    state.message.startsWith("Android reported installation")
                 val install = {
                     launchError = false
                     if (!packageManager.canRequestPackageInstalls()) {
@@ -59,9 +65,28 @@ class MainActivity : ComponentActivity() {
                                 Text("Inspect first. Install on your terms.", style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 HorizontalDivider()
-                                SectionLabel(if (state.active) "INSTALLATION STATUS" else if (state.busy) "INSPECTING" else "PACKAGE REVIEW")
+                                SectionLabel(when {
+                                    state.active -> "INSTALLATION STATUS"
+                                    state.busy -> "INSPECTING"
+                                    terminalResult -> "INSTALLATION RESULT"
+                                    else -> "PACKAGE REVIEW"
+                                })
                                 if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                                 Text(state.message, style = MaterialTheme.typography.bodyLarge)
+                                if (emptyReview) {
+                                    Spacer(Modifier.height(8.dp))
+                                    Text("Review before you install", style = MaterialTheme.typography.headlineSmall,
+                                        modifier = Modifier.semantics { heading() })
+                                    ReviewStep("01", "Choose a package", "Browse device files or a connected document provider.")
+                                    ReviewStep("02", "Inspect its details", "Review the package ID, version, size and fingerprint.")
+                                    ReviewStep("03", "Decide in Android", "Installation requires your explicit confirmation.")
+                                    Text("Inspection runs locally. A file fingerprint does not establish publisher trust.",
+                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                if (terminalResult && state.message == "Android reported installation failure or cancellation (status 3).") {
+                                    Text("Installation stopped before completion. Choose the package again if you want to retry.",
+                                        style = MaterialTheme.typography.bodyMedium)
+                                }
                                 if (launchError) Text("Cannot open the Android confirmation or settings screen.",
                                     color = MaterialTheme.colorScheme.error)
                                 state.preview?.let { p ->
@@ -89,6 +114,13 @@ class MainActivity : ComponentActivity() {
                                 }
 
                                 if (state.active) {
+                                    Text(if (state.pending) "Your decision is required" else "Waiting for Android",
+                                        style = MaterialTheme.typography.titleLarge,
+                                        modifier = Modifier.semantics { heading() })
+                                    Text(if (state.pending) "Continue to Android, then choose Install or Cancel in the system dialog."
+                                        else "Android controls the outcome. No second installation is started automatically.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     OutlinedButton(onClick = { InstallController.checkUnresolved(applicationContext) },
                                         modifier = Modifier.fillMaxWidth()) { Text("Check session status") }
                                     TextButton(onClick = { cancelDialog = true }) { Text("Request cancellation") }
@@ -109,6 +141,13 @@ class MainActivity : ComponentActivity() {
                                     }, modifier = Modifier.fillMaxWidth()) { Text("Continue to Android confirmation") }
                                     state.preview != null && idle -> Button(onClick = install,
                                         modifier = Modifier.fillMaxWidth()) { Text("Install") }
+                                    state.active || state.busy -> Text(
+                                        if (state.active) "Another package can be chosen after this session ends."
+                                        else "Package inspection in progress",
+                                        modifier = Modifier.fillMaxWidth(),
+                                        textAlign = TextAlign.Center,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     else -> Button(onClick = choosePackage, enabled = idle,
                                         modifier = Modifier.fillMaxWidth()) { Text("Choose APK") }
                                 }
@@ -153,9 +192,37 @@ private fun SectionLabel(text: String) {
 
 @Composable
 private fun DetailLine(name: String, value: String) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(name, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        SelectionContainer { Text(value, style = MaterialTheme.typography.bodyLarge) }
+    val fontScale = LocalDensity.current.fontScale
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (maxWidth >= 280.dp && fontScale <= 1.3f) {
+            Row(Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
+                Text(name, modifier = Modifier.weight(0.48f),
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                SelectionContainer(Modifier.weight(0.52f)) {
+                    Text(value, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.End,
+                        style = MaterialTheme.typography.bodyLarge)
+                }
+            }
+        } else {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(name, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                SelectionContainer { Text(value, style = MaterialTheme.typography.bodyLarge) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReviewStep(number: String, title: String, description: String) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalAlignment = Alignment.Top) {
+        Text(number, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(description, style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 
