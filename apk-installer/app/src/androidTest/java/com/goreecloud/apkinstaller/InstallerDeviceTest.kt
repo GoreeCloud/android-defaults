@@ -1,5 +1,7 @@
 package com.goreecloud.apkinstaller
 
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.app.KeyguardManager
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
@@ -7,8 +9,10 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
+import android.os.PowerManager
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import androidx.core.content.FileProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -67,7 +71,61 @@ class InstallerDeviceTest {
         activities(Stage.RESUMED).any { !it.isFinishing && !it.isDestroyed }
     }
 
+    private val power: PowerManager get() = context.getSystemService(PowerManager::class.java)
+    private val keyguard: KeyguardManager get() = context.getSystemService(KeyguardManager::class.java)
+
+    // Prepare the fresh, unsecured disposable CI emulator before starting any
+    // package session. Never dismiss a credential-protected lock or a consent UI.
+    private fun prepareInteractiveDisplay() {
+        requireDisposable()
+        assertFalse("CI must not use a credential-protected device", keyguard.isDeviceSecure)
+        assertTrue("No install sessions during display setup", context.packageManager.packageInstaller.mySessions.isEmpty())
+        checkpoint("Initial display interactive=" + power.isInteractive + "; keyguardLocked=" + keyguard.isKeyguardLocked)
+        shell("svc power stayon true")
+        if (!power.isInteractive) shell("input keyevent KEYCODE_WAKEUP")
+        await("Disposable display interactive") { power.isInteractive }
+        if (keyguard.isKeyguardLocked) {
+            assertFalse("Refusing secure keyguard dismissal", keyguard.isDeviceSecure)
+            shell("wm dismiss-keyguard")
+        }
+        await("Disposable keyguard not showing") { !keyguard.isKeyguardLocked && power.isInteractive }
+    }
+
+    // WindowManager's focused window is independent of accessibility's active
+    // root. These diagnostics are restricted to synthetic disposable fixtures.
+    private fun focusedWindowTitle(): String? {
+        requireDisposable()
+        val lines = shell("dumpsys window windows").lineSequence()
+            .filter { it.trimStart().startsWith("mCurrentFocus=") }.take(2).toList()
+        if (lines.size != 1) return null
+        val title = Regex("mCurrentFocus=Window\\{[0-9a-fA-F]+ u[0-9]+ ([^}]+)\\}")
+            .find(lines.single())?.groupValues?.get(1) ?: return null
+        return title.takeIf { it.length in 1..160 && it.all { c ->
+            c.isLetterOrDigit() || c in " ._/-:$"
+        } }
+    }
+
+    // Collapse only a positively identified notification shade on the fresh
+    // disposable device before an install session. Never interact with an
+    // unknown system window, keyguard, permission dialog or native confirmation.
+    private fun collapseVerifiedNotificationShade() {
+        requireDisposable()
+        if (keyguard.isKeyguardLocked || keyguard.isDeviceSecure || !power.isInteractive) return
+        if (InstallController.state.value.active ||
+            context.packageManager.packageInstaller.mySessions.isNotEmpty()) return
+        val focused = instrumentation.uiAutomation.windows.filter { it.isFocused }
+        if (focused.size != 1 || focused.single().type != AccessibilityWindowInfo.TYPE_SYSTEM ||
+            focused.single().root?.packageName?.toString() != "com.android.systemui") return
+        if (focusedWindowTitle() != "NotificationShade") return
+        checkpoint("Verified SystemUI notification shade before submission; collapsing shade only")
+        shell("cmd statusbar collapse")
+        await("Notification shade no longer focused", 10000L) {
+            focusedWindowTitle() != null && focusedWindowTitle() != "NotificationShade"
+        }
+    }
+
     private fun lifecycleSummary(): String {
+        requireDisposable()
         val counts = main {
             Stage.values().joinToString(",") { stage -> stage.name + "=" + activities(stage).size }
         }
@@ -78,25 +136,55 @@ class InstallerDeviceTest {
             owner == null -> "unavailable"
             else -> "other"
         }
-        return counts + "; foreground=" + category
+        val focusedActivity = main { activities(Stage.RESUMED).any { !it.isFinishing && !it.isDestroyed && it.hasWindowFocus() } }
+        val windows = instrumentation.uiAutomation.windows.take(32).joinToString(",") { window ->
+            val kind = when (window.root?.packageName?.toString()) {
+                context.packageName -> "installer"
+                in systemInstallers -> "android-installer"
+                null -> "unavailable"
+                else -> "other"
+            }
+            val packageName = window.root?.packageName?.toString()?.takeIf {
+                it.length <= 160 && it.matches(Regex("[A-Za-z0-9_.]+"))
+            } ?: "unavailable"
+            kind + ":package=" + packageName + ":type=" + window.type +
+                ":focused=" + window.isFocused + ":active=" + window.isActive
+        }
+        return counts + "; foreground=" + category + "; activityFocus=" + focusedActivity +
+            "; interactive=" + power.isInteractive + "; keyguardLocked=" + keyguard.isKeyguardLocked +
+            "; wmFocus=" + (focusedWindowTitle() ?: "unavailable") + "; windows=" + windows
     }
 
     private fun awaitResumed() {
         await("Installer activity resumed") { resumed() }
     }
 
+    // Accessibility's active window may track the most recently touched overlay,
+    // not the focused application window. Require a unique focused application
+    // window AND actual Activity window focus; never substitute an arbitrary root.
+    private fun focusedInstallerRoot(): AccessibilityNodeInfo? {
+        val windows = instrumentation.uiAutomation.windows
+        if (windows.size > 32) return null
+        val focused = windows.filter { it.isFocused }
+        if (focused.size != 1 || focused.single().type != AccessibilityWindowInfo.TYPE_APPLICATION) return null
+        return focused.single().root?.takeIf { it.packageName?.toString() == context.packageName }
+    }
+
     private fun installerFocused(): Boolean =
         main { activities(Stage.RESUMED).any { !it.isFinishing && !it.isDestroyed && it.hasWindowFocus() } } &&
-            instrumentation.uiAutomation.rootInActiveWindow?.packageName?.toString() == context.packageName
+            focusedInstallerRoot() != null
 
     // Model a normal launcher selection on the disposable emulator only. No task
     // clearing, permission grant, system dialog dismissal or consent automation here.
     private fun ensureFocusedInstaller(reason: String) {
         requireDisposable()
+        assertTrue("Display must remain interactive", power.isInteractive)
+        assertFalse("Keyguard must not cover the installer", keyguard.isKeyguardLocked)
         val deadline = SystemClock.elapsedRealtime() + 5000L
         while (!installerFocused() && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(200)
         if (!installerFocused()) {
             checkpoint("Before explicit installer launcher return: " + lifecycleSummary())
+            collapseVerifiedNotificationShade()
             val result = shell("am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n " +
                 context.packageName + "/.MainActivity")
             assertFalse("Explicit launcher return failed", result.contains("Error:", ignoreCase = true))
@@ -118,8 +206,8 @@ class InstallerDeviceTest {
     // Compose virtual nodes may not implement platform text search. Traverse the
     // bounded live accessibility tree instead; require visible exact UI text.
     private fun visibleStatus(label: String): Boolean {
-        val root = instrumentation.uiAutomation.rootInActiveWindow ?: return false
-        if (root.packageName?.toString() != context.packageName) return false
+        if (!installerFocused()) return false
+        val root = focusedInstallerRoot() ?: return false
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         queue.add(root)
         var visited = 0
@@ -200,6 +288,7 @@ class InstallerDeviceTest {
         assertFalse(prefs.contains("id") || prefs.contains("token") || prefs.contains("awaiting_confirmation"))
         assertTrue(shell("pm path " + fixture).contains("package:"))
         await("Success message visible in installer") { visibleStatus(success) }
+        await("Compact completion heading visible") { visibleStatus("Installation complete") }
     }
     private fun requireDisposable() {
         assertEquals("true", InstrumentationRegistry.getArguments().getString("disposableEmulator"))
@@ -247,7 +336,13 @@ class InstallerDeviceTest {
         val view = Intent(Intent.ACTION_VIEW).setClass(context, MainActivity::class.java)
             .setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         var primaryFailure: Throwable? = null
+        val automation = instrumentation.uiAutomation
+        val originalFlags = automation.serviceInfo.flags
         try {
+            automation.serviceInfo = automation.serviceInfo.apply {
+                flags = originalFlags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+            }
+            prepareInteractiveDisplay()
             assertFalse("Fresh test must not have a resumed installer", resumed())
             context.startActivity(view)
             awaitResumed()
@@ -259,6 +354,7 @@ class InstallerDeviceTest {
             assertNull(comparePermissionRequests(inspected.incomingPermissions, inspected.installedPermissions))
             checkpoint("Inert fixture reports no requests and unavailable installed snapshot")
 
+            ensureFocusedInstaller("Installer focused before permission-denial test")
             await("installation source denied") { !context.packageManager.canRequestPackageInstalls() }
             onResumedActivity { InstallController.install(context) }
             assertTrue(InstallController.state.value.message.contains("Allow APK Installer"))
@@ -274,6 +370,7 @@ class InstallerDeviceTest {
             assertTrue(context.packageManager.packageInstaller.mySessions.isEmpty())
             checkpoint("Permission refresh preserved preview and created no session")
 
+            ensureFocusedInstaller("Installer focused before first submission")
             onResumedActivity { InstallController.install(context) }
             await("first native confirmation ticket") { InstallController.state.value.pending }
             continueFromFocusedInstaller()
@@ -292,6 +389,7 @@ class InstallerDeviceTest {
             await("share import") { InstallController.state.value.preview?.packageName == fixture }
             assertTrue(context.packageManager.packageInstaller.mySessions.isEmpty())
             checkpoint("Share import created no session")
+            ensureFocusedInstaller("Installer focused before second submission")
             onResumedActivity { InstallController.install(context) }
             await("second native confirmation ticket") { InstallController.state.value.pending }
             continueFromFocusedInstaller()
@@ -335,7 +433,11 @@ class InstallerDeviceTest {
                 val primary = primaryFailure
                 if (primary != null) primary.addSuppressed(cleanup) else throw cleanup
             } finally {
-                file.delete()
+                try {
+                    automation.serviceInfo = automation.serviceInfo.apply { flags = originalFlags }
+                } finally {
+                    file.delete()
+                }
             }
         }
     }

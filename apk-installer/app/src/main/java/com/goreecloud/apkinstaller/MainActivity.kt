@@ -10,7 +10,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -73,23 +77,28 @@ class MainActivity : ComponentActivity() {
                                     else -> "PACKAGE REVIEW"
                                 })
                                 if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                                Text(state.message, style = if (terminalResult) MaterialTheme.typography.titleLarge
-                                    else MaterialTheme.typography.bodyLarge,
-                                    color = if (terminalResult && state.message == "Android reported successful installation.")
-                                        MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                    modifier = if (terminalResult) Modifier.semantics { heading() } else Modifier)
+                                if (terminalResult && state.message == "Android reported successful installation.") {
+                                    SuccessfulInstallation(state.message)
+                                } else {
+                                    Text(state.message, style = if (terminalResult) MaterialTheme.typography.titleLarge
+                                        else MaterialTheme.typography.bodyLarge,
+                                        modifier = if (terminalResult) Modifier.semantics { heading() } else Modifier)
+                                }
                                 state.subject?.let { submitted ->
                                     HorizontalDivider()
                                     SectionLabel("SUBMITTED PACKAGE")
-                                    Text(submitted.label, style = MaterialTheme.typography.headlineSmall,
-                                        modifier = Modifier.semantics { heading() })
-                                    SelectionContainer {
-                                        Text(submitted.packageName, style = MaterialTheme.typography.bodyMedium)
+                                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(submitted.label, style = MaterialTheme.typography.headlineSmall,
+                                            modifier = Modifier.semantics { heading() })
+                                        SelectionContainer {
+                                            Text(submitted.packageName, style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        DetailLine("Requested version", submitted.version)
+                                        submitted.versionCode?.let { DetailLine("Requested version code", it.toString()) }
+                                        Text("Submitted APK metadata; installed version and signature are not rechecked.",
+                                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
-                                    DetailLine("Requested version", submitted.version)
-                                    submitted.versionCode?.let { DetailLine("Requested version code", it.toString()) }
-                                    Text("Submitted APK metadata; installed version and signature are not rechecked.",
-                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 if (emptyReview) {
                                     Spacer(Modifier.height(8.dp))
@@ -180,7 +189,8 @@ class MainActivity : ComponentActivity() {
                                     TextButton(onClick = { InstallController.clear(applicationContext) }) { Text("Dismiss status") }
                                 }
                                 HorizontalDivider()
-                                Text("Development preview · Single APK installation only. Archive inventory is read-only; split selection, signature analysis, history and advanced modes are not implemented.",
+                                if (terminalResult) PreviewLimitations()
+                                else Text("Development preview · Single APK installation only. Archive inventory is read-only; split selection, signature analysis, history and advanced modes are not implemented.",
                                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             // One primary action stays reachable without scrolling through the fingerprint.
@@ -349,4 +359,46 @@ private fun DeviceMatchReview(preview: PackagePreview) {
     }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     Text("Path-based hints only. Native binaries, required features, splits, signatures and Android policy are not verified here.",
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+/** The visual mark reflects the recorded Android callback only, not app trust. */
+@Composable
+private fun SuccessfulInstallation(message: String) {
+    val ink = MaterialTheme.colorScheme.onPrimaryContainer
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalAlignment = Alignment.Top) {
+        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer,
+            modifier = Modifier.size(48.dp)) {
+            Box(contentAlignment = Alignment.Center) {
+                Canvas(Modifier.size(26.dp)) {
+                    val stroke = 2.5.dp.toPx()
+                    val mid = Offset(size.width * 0.42f, size.height * 0.70f)
+                    drawLine(ink, Offset(size.width * 0.19f, size.height * 0.48f), mid,
+                        strokeWidth = stroke, cap = StrokeCap.Round)
+                    drawLine(ink, mid, Offset(size.width * 0.82f, size.height * 0.28f),
+                        strokeWidth = stroke, cap = StrokeCap.Round)
+                }
+            }
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Installation complete", style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.semantics { heading() }, color = MaterialTheme.colorScheme.primary)
+            Text(message, style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun PreviewLimitations() {
+    var expanded by remember { mutableStateOf(false) }
+    Text("Development preview · Single APK installation only.",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    TextButton(onClick = { expanded = !expanded }) {
+        Text(if (expanded) "Hide preview limitations" else "View preview limitations")
+    }
+    if (expanded) {
+        Text("Archive inventory is read-only; split selection, signature analysis, history and advanced modes are not implemented.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
 }

@@ -1,6 +1,7 @@
 package com.goreecloud.apkinstaller
 
 /** Requested package metadata, not a fresh installed-package observation or trust verdict. */
+@ConsistentCopyVisibility
 internal data class SubmissionSubject private constructor(
     val packageName: String, val label: String, val version: String, val versionCode: Long?
 ) {
