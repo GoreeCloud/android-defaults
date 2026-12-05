@@ -20,7 +20,8 @@ internal data class PackagePreview(val file: File, val packageName: String, val 
     val minSdk: Int, val targetSdk: Int, val receipt: CopyReceipt, val label: String = packageName,
     val incomingVersionCode: Long? = null, val installedVersionCode: Long? = null,
     val installedVersionName: String? = null,
-    val incomingPermissions: List<String>? = null, val installedPermissions: List<String>? = null)
+    val incomingPermissions: List<String>? = null, val installedPermissions: List<String>? = null,
+    val nativeAbis: List<String>? = null)
 internal data class ArchivePreview(val inventory: ArchiveInventory, val receipt: CopyReceipt)
 private data class ImportPreview(val apk: PackagePreview? = null, val archive: ArchivePreview? = null)
 internal data class ScreenState(val busy: Boolean = false, val preview: PackagePreview? = null,
@@ -136,7 +137,7 @@ internal object InstallController {
                             numericVersion(info), installed?.let(::numericVersion),
                             installed?.let { safePackageLabel(it.versionName, "Unknown") },
                             permissionNames(info.requestedPermissions),
-                            installed?.let { permissionNames(it.requestedPermissions) }))
+                            installed?.let { permissionNames(it.requestedPermissions) }, inventory.nativeAbis))
                     } catch (e: Exception) { file.delete(); throw e }
                 }
             }

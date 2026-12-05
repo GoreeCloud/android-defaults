@@ -20,7 +20,8 @@ internal data class ArchiveInventory(
     val fileCount: Int,
     val apkCandidates: Int,
     val declaredExpandedBytes: Long,
-    val markers: List<String>
+    val markers: List<String>,
+    val nativeAbis: List<String>? = null
 )
 
 private const val MAX_ENTRIES = 20_000
@@ -72,6 +73,7 @@ internal fun inspectArchive(file: File): ArchiveInventory {
     var compressed = 0L
     var apks = 0
     val markers = linkedSetOf<String>()
+    val native = NativeAbiInventory()
     ZipFile(file).use { zip ->
         require(zip.size() == expected) { "ZIP entry count mismatch." }
         val entries = zip.entries()
@@ -95,6 +97,7 @@ internal fun inspectArchive(file: File): ArchiveInventory {
                 require(e.size == 0L) { "Invalid directory entry." }
             } else {
                 files.add(name)
+                native.observe(name, e.size)
                 if (name.endsWith(".apk", ignoreCase = true)) {
                     require(e.size > 0) { "Empty APK candidate." }
                     apks++
@@ -133,5 +136,6 @@ internal fun inspectArchive(file: File): ArchiveInventory {
         apks > 0 -> ArchiveKind.COLLECTION
         else -> ArchiveKind.UNKNOWN
     }
-    return ArchiveInventory(kind, files.size, apks, declared, markers.sorted())
+    return ArchiveInventory(kind, files.size, apks, declared, markers.sorted(),
+        if (kind == ArchiveKind.APK) native.snapshot() else null)
 }

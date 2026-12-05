@@ -27,6 +27,26 @@ class ArchiveInventoryTest {
             assertEquals(ArchiveKind.APK, inspectArchive(it).kind)
         }
     }
+    @Test fun apkArchitectureHintsReuseBoundedInventory() {
+        zip("AndroidManifest.xml", "lib/arm64-v8a/libone.so", "lib/x86_64/libtwo.so", "lib/arm64-v8a/libthree.so") {
+            val inventory = inspectArchive(it)
+            assertEquals(ArchiveKind.APK, inventory.kind)
+            assertEquals(listOf("arm64-v8a", "x86_64"), inventory.nativeAbis)
+        }
+    }
+    @Test fun unknownNativeLayoutDoesNotInventCompatibility() {
+        zip("AndroidManifest.xml", "lib/arm64-v8a/libone.so", "lib/future/libtwo.so") {
+            assertNull(inspectArchive(it).nativeAbis)
+        }
+        zip("AndroidManifest.xml", "assets/native.so") {
+            assertEquals(emptyList<String>(), inspectArchive(it).nativeAbis)
+        }
+    }
+    @Test fun archiveDoesNotClaimNestedApkArchitecture() {
+        zip("toc.pb", "base.apk", "lib/arm64-v8a/libhint.so") {
+            assertNull(inspectArchive(it).nativeAbis)
+        }
+    }
     @Test fun bundletoolMarkerAndApks() {
         zip("toc.pb", "splits/base-master.apk", "splits/base-arm64_v8a.apk") {
             val inventory = inspectArchive(it)
