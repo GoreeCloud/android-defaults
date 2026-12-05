@@ -1,5 +1,6 @@
 package com.goreecloud.apkinstaller
 
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
@@ -9,6 +10,7 @@ import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import androidx.core.content.FileProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -78,16 +80,37 @@ class InstallerDeviceTest {
             owner == null -> "unavailable"
             else -> "other"
         }
-        return counts + "; foreground=" + category
+        val focusedActivity = main { activities(Stage.RESUMED).any { !it.isFinishing && !it.isDestroyed && it.hasWindowFocus() } }
+        val windows = instrumentation.uiAutomation.windows.take(32).joinToString(",") { window ->
+            val kind = when (window.root?.packageName?.toString()) {
+                context.packageName -> "installer"
+                in systemInstallers -> "android-installer"
+                null -> "unavailable"
+                else -> "other"
+            }
+            kind + ":type=" + window.type + ":focused=" + window.isFocused + ":active=" + window.isActive
+        }
+        return counts + "; foreground=" + category + "; activityFocus=" + focusedActivity + "; windows=" + windows
     }
 
     private fun awaitResumed() {
         await("Installer activity resumed") { resumed() }
     }
 
+    // Accessibility's active window may track the most recently touched overlay,
+    // not the focused application window. Require a unique focused application
+    // window AND actual Activity window focus; never substitute an arbitrary root.
+    private fun focusedInstallerRoot(): AccessibilityNodeInfo? {
+        val windows = instrumentation.uiAutomation.windows
+        if (windows.size > 32) return null
+        val focused = windows.filter { it.isFocused }
+        if (focused.size != 1 || focused.single().type != AccessibilityWindowInfo.TYPE_APPLICATION) return null
+        return focused.single().root?.takeIf { it.packageName?.toString() == context.packageName }
+    }
+
     private fun installerFocused(): Boolean =
         main { activities(Stage.RESUMED).any { !it.isFinishing && !it.isDestroyed && it.hasWindowFocus() } } &&
-            instrumentation.uiAutomation.rootInActiveWindow?.packageName?.toString() == context.packageName
+            focusedInstallerRoot() != null
 
     // Model a normal launcher selection on the disposable emulator only. No task
     // clearing, permission grant, system dialog dismissal or consent automation here.
@@ -118,8 +141,8 @@ class InstallerDeviceTest {
     // Compose virtual nodes may not implement platform text search. Traverse the
     // bounded live accessibility tree instead; require visible exact UI text.
     private fun visibleStatus(label: String): Boolean {
-        val root = instrumentation.uiAutomation.rootInActiveWindow ?: return false
-        if (root.packageName?.toString() != context.packageName) return false
+        if (!installerFocused()) return false
+        val root = focusedInstallerRoot() ?: return false
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         queue.add(root)
         var visited = 0
@@ -248,7 +271,12 @@ class InstallerDeviceTest {
         val view = Intent(Intent.ACTION_VIEW).setClass(context, MainActivity::class.java)
             .setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         var primaryFailure: Throwable? = null
+        val automation = instrumentation.uiAutomation
+        val originalFlags = automation.serviceInfo.flags
         try {
+            automation.serviceInfo = automation.serviceInfo.apply {
+                flags = originalFlags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+            }
             assertFalse("Fresh test must not have a resumed installer", resumed())
             context.startActivity(view)
             awaitResumed()
@@ -275,6 +303,7 @@ class InstallerDeviceTest {
             assertTrue(context.packageManager.packageInstaller.mySessions.isEmpty())
             checkpoint("Permission refresh preserved preview and created no session")
 
+            ensureFocusedInstaller("Installer focused before first submission")
             onResumedActivity { InstallController.install(context) }
             await("first native confirmation ticket") { InstallController.state.value.pending }
             continueFromFocusedInstaller()
@@ -293,6 +322,7 @@ class InstallerDeviceTest {
             await("share import") { InstallController.state.value.preview?.packageName == fixture }
             assertTrue(context.packageManager.packageInstaller.mySessions.isEmpty())
             checkpoint("Share import created no session")
+            ensureFocusedInstaller("Installer focused before second submission")
             onResumedActivity { InstallController.install(context) }
             await("second native confirmation ticket") { InstallController.state.value.pending }
             continueFromFocusedInstaller()
@@ -336,7 +366,11 @@ class InstallerDeviceTest {
                 val primary = primaryFailure
                 if (primary != null) primary.addSuppressed(cleanup) else throw cleanup
             } finally {
-                file.delete()
+                try {
+                    automation.serviceInfo = automation.serviceInfo.apply { flags = originalFlags }
+                } finally {
+                    file.delete()
+                }
             }
         }
     }
