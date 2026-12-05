@@ -45,7 +45,8 @@ class MainActivity : ComponentActivity() {
                 val emptyReview = idle && state.preview == null && state.archive == null &&
                     state.message == "Choose an APK or package archive to inspect."
                 val terminalResult = idle && state.preview == null && state.archive == null &&
-                    state.message.startsWith("Android reported installation")
+                    (state.message == "Android reported successful installation." ||
+                        state.message.startsWith("Android reported installation failure or cancellation"))
                 val install = {
                     launchError = false
                     if (!packageManager.canRequestPackageInstalls()) {
