@@ -38,13 +38,13 @@ class MainActivity : ComponentActivity() {
                 val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
                     if (uri != null) InstallController.import(applicationContext, uri)
                 }
-                val choosePackage = { picker.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) }
+                val choosePackage = { picker.launch(arrayOf("*/*")) }
                 var launchError by remember { mutableStateOf(false) }
                 var cancelDialog by remember { mutableStateOf(false) }
                 val idle = !state.busy && !state.active
-                val emptyReview = idle && state.preview == null &&
-                    state.message == "Choose one APK to inspect."
-                val terminalResult = idle && state.preview == null &&
+                val emptyReview = idle && state.preview == null && state.archive == null &&
+                    state.message == "Choose an APK or package archive to inspect."
+                val terminalResult = idle && state.preview == null && state.archive == null &&
                     (state.message == "Android reported successful installation." ||
                         state.message.startsWith("Android reported installation failure or cancellation"))
                 val install = {
@@ -113,6 +113,20 @@ class MainActivity : ComponentActivity() {
                                         enabled = idle) { Text("Clear package") }
                                     TextButton(onClick = choosePackage, enabled = idle) { Text("Choose another APK") }
                                 }
+                        state.archive?.let { a ->
+                            SectionLabel("ARCHIVE INVENTORY · READ ONLY")
+                            Text(a.inventory.kind.label, style = MaterialTheme.typography.headlineSmall)
+                            DetailLine("Files", a.inventory.fileCount.toString())
+                            DetailLine("APK candidates", a.inventory.apkCandidates.toString())
+                            DetailLine("Archive size", Formatter.formatFileSize(this@MainActivity, a.receipt.size))
+                            DetailLine("Declared expansion", Formatter.formatFileSize(this@MainActivity, a.inventory.declaredExpandedBytes))
+                            DetailLine("Format markers", a.inventory.markers.joinToString().ifEmpty { "None recognized" })
+                            HorizontalDivider()
+                            Fingerprint(a.receipt.sha256)
+                            Text("Markers are hints only. Nested packages, actual expanded sizes, signatures and device targeting have not been verified. Nothing was extracted or installed.",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            TextButton(onClick = { InstallController.clear(applicationContext) }) { Text("Clear inventory") }
+                        }
 
                                 if (state.active) {
                                     Text(if (state.pending) "Your decision is required" else "Waiting for Android",
@@ -126,11 +140,11 @@ class MainActivity : ComponentActivity() {
                                         modifier = Modifier.fillMaxWidth()) { Text("Check session status") }
                                     TextButton(onClick = { cancelDialog = true }) { Text("Request cancellation") }
                                 }
-                                if (idle && state.preview == null && state.message != "Choose one APK to inspect.") {
+                                if (idle && state.preview == null && state.archive == null && state.message != "Choose an APK or package archive to inspect.") {
                                     TextButton(onClick = { InstallController.clear(applicationContext) }) { Text("Dismiss status") }
                                 }
                                 HorizontalDivider()
-                                Text("Development preview · Single APK installation only. Split archives, signature analysis, history and advanced modes are not implemented.",
+                                Text("Development preview · Single APK installation only. Archive inventory is read-only; split selection, signature analysis, history and advanced modes are not implemented.",
                                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             // One primary action stays reachable without scrolling through the fingerprint.
@@ -150,7 +164,7 @@ class MainActivity : ComponentActivity() {
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     else -> Button(onClick = choosePackage, enabled = idle,
-                                        modifier = Modifier.fillMaxWidth()) { Text("Choose APK") }
+                                        modifier = Modifier.fillMaxWidth()) { Text("Choose package") }
                                 }
                             }
                         }

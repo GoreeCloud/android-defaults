@@ -35,5 +35,5 @@ bash apk-installer/ci/build-fixture.sh "$work/fixture.apk"
 "${adb_target[@]}" install -t apk-installer/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 "${adb_target[@]}" shell appops set --user 0 "$pkg" REQUEST_INSTALL_PACKAGES deny
 "${adb_target[@]}" shell am instrument -w -r -e disposableEmulator true -e class com.goreecloud.apkinstaller.InstallerDeviceTest "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$work/results.txt"
-grep -q 'OK (3 tests)' "$work/results.txt"
+grep -q 'OK (4 tests)' "$work/results.txt"
 ! grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' "$work/results.txt"

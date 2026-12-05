@@ -15,8 +15,11 @@ import kotlinx.coroutines.flow.asStateFlow
 
 internal data class PackagePreview(val file: File, val packageName: String, val version: String,
     val minSdk: Int, val targetSdk: Int, val receipt: CopyReceipt, val label: String = packageName)
+internal data class ArchivePreview(val inventory: ArchiveInventory, val receipt: CopyReceipt)
+private data class ImportPreview(val apk: PackagePreview? = null, val archive: ArchivePreview? = null)
 internal data class ScreenState(val busy: Boolean = false, val preview: PackagePreview? = null,
-    val message: String = "Choose one APK to inspect.", val pending: Boolean = false, val active: Boolean = false)
+    val message: String = "Choose an APK or package archive to inspect.", val pending: Boolean = false, val active: Boolean = false,
+    val archive: ArchivePreview? = null)
 
 internal object InstallController {
     private const val SOURCE_REQUIRED = "Allow APK Installer as an installation source in Android settings, then explicitly select Install again."
@@ -75,6 +78,11 @@ internal object InstallController {
                         val receipt = c.contentResolver.openInputStream(uri)?.use { input ->
                             file.outputStream().use { copyBounded(input, it) }
                         } ?: error("Cannot open selected file.")
+                        val inventory = inspectArchive(file)
+                        if (inventory.kind != ArchiveKind.APK) {
+                            file.delete()
+                            return@runCatching ImportPreview(archive = ArchivePreview(inventory, receipt))
+                        }
                         validateApkStructure(file)
                         @Suppress("DEPRECATION")
                         val info = c.packageManager.getPackageArchiveInfo(file.absolutePath, 0)
@@ -85,13 +93,16 @@ internal object InstallController {
                         app.sourceDir = file.absolutePath
                         app.publicSourceDir = file.absolutePath
                         val label = safePackageLabel(runCatching { app.loadLabel(c.packageManager) }.getOrNull(), info.packageName)
-                        PackagePreview(file, info.packageName, info.versionName ?: "Unknown",
-                            app.minSdkVersion, app.targetSdkVersion, receipt, label)
+                        ImportPreview(apk = PackagePreview(file, info.packageName, info.versionName ?: "Unknown",
+                            app.minSdkVersion, app.targetSdkVersion, receipt, label))
                     } catch (e: Exception) { file.delete(); throw e }
                 }
             }
             mutable.value = result.fold(
-                onSuccess = { ScreenState(preview = it, message = "Ready for Android installation review. Signature trust has not been established.") },
+                onSuccess = {
+                    if (it.archive != null) ScreenState(archive = it.archive, message = "Read-only archive inventory. Installation is not available for this format.")
+                    else ScreenState(preview = it.apk, message = "Ready for Android installation review. Signature trust has not been established.")
+                },
                 onFailure = { ScreenState(message = "Cannot inspect this file. " + (it as? IllegalArgumentException)?.message.orEmpty()) }
             )
         }
