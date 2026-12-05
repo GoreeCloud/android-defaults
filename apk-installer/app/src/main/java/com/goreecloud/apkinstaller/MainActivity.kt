@@ -25,6 +25,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         InstallController.initialize(applicationContext)
+        if (savedInstanceState == null) receivePackage(intent)
         setContent {
             GoreeCloudExpressiveTheme(accent = GoreeAccent.Moss) {
                 val state by InstallController.state.collectAsState()
@@ -32,6 +33,7 @@ class MainActivity : ComponentActivity() {
                     if (uri != null) InstallController.import(applicationContext, uri)
                 }
                 var launchError by remember { mutableStateOf(false) }
+                var cancelDialog by remember { mutableStateOf(false) }
                 Surface(Modifier.fillMaxSize()) {
                     Column(Modifier.safeDrawingPadding().fillMaxSize().verticalScroll(rememberScrollState())
                         .padding(horizontal = 24.dp, vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -76,10 +78,17 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         }
-                        if (state.active && !state.pending) OutlinedButton(onClick = { InstallController.checkUnresolved(applicationContext) }) { Text("Check session status") }
+                        if (state.active) {
+                            OutlinedButton(onClick = { InstallController.checkUnresolved(applicationContext) }) { Text("Check session status") }
+                            OutlinedButton(onClick = { cancelDialog = true }) { Text("Request cancellation") }
+                        }
+                        if (cancelDialog) AlertDialog(onDismissRequest = { cancelDialog = false },
+                            title = { Text("Request cancellation?") },
+                            text = { Text("Only sessions owned by APK Installer are affected. Android determines whether cancellation is possible.") },
+                            confirmButton = { TextButton(onClick = { cancelDialog = false; InstallController.requestCancellation(applicationContext) }) { Text("Request cancellation") } },
+                            dismissButton = { TextButton(onClick = { cancelDialog = false }) { Text("Keep waiting") } })
                         if (state.pending) Button(onClick = {
-                            launchError = runCatching { InstallController.takeConfirmation()?.let { startActivity(it) }
-                                ?: error("Confirmation missing") }.isFailure
+                            launchError = !InstallController.continueConfirmation(applicationContext)
                         }, modifier = Modifier.fillMaxWidth()) { Text("Continue to Android confirmation") }
                         if (!state.active && !state.busy && state.preview == null && state.message != "Choose one APK to inspect.")
                             OutlinedButton(onClick = { InstallController.clear(applicationContext) }) { Text("Dismiss status") }
@@ -90,5 +99,14 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        receivePackage(intent)
+    }
+    private fun receivePackage(intent: Intent) {
+        val uri = runCatching { IncomingPackage.read(intent) }.getOrNull() ?: return
+        InstallController.import(applicationContext, uri)
     }
 }

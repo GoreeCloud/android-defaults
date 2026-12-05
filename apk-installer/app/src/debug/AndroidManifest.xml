@@ -1,0 +1,10 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Narrow non-exported provider for disposable emulator fixture tests only. -->
+        <provider android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.test-fixture"
+            android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/test_fixture_paths"/>
+        </provider>
+    </application>
+</manifest>
