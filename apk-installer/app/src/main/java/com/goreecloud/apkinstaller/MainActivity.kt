@@ -134,6 +134,7 @@ class MainActivity : ComponentActivity() {
                                     Fingerprint(p.receipt.sha256)
                                     Text("Hash identifies the imported bytes, not publisher trust or malware safety.",
                                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    PermissionReview(p)
                                     SectionLabel("ANDROID SECURITY CHECKS")
                                     Text("Android may require additional checks before installation. On devices with Google Play Protect, choosing a scan can send app details to Google for security evaluation.",
                                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -277,4 +278,49 @@ private fun ReviewStep(number: String, title: String, description: String) {
 private fun Fingerprint(hash: String) {
     SectionLabel("SHA-256 FINGERPRINT")
     SelectionContainer { Text(hash, style = MaterialTheme.typography.bodySmall) }
+}
+
+@Composable
+private fun PermissionReview(preview: PackagePreview) {
+    // Expansion is tied to the selected preview; long lists are shown in bounded pages.
+    var expanded by remember(preview) { mutableStateOf(false) }
+    var limit by remember(preview) { mutableIntStateOf(20) }
+    val incoming = preview.incomingPermissions
+    val changes = comparePermissionRequests(incoming, preview.installedPermissions)
+    HorizontalDivider()
+    SectionLabel("REQUESTED PERMISSIONS")
+    DetailLine("Incoming requests", incoming?.size?.toString() ?: "Unavailable")
+    if (changes == null) {
+        Text("Comparison unavailable: installed package visibility or complete permission metadata is missing.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    } else {
+        DetailLine("Added requests", changes.added.size.toString())
+        DetailLine("Removed requests", changes.removed.size.toString())
+    }
+    Text("Android-reported requests at import, not runtime grants, actual behavior or a safety verdict.",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (incoming != null) {
+        val rows = remember(preview) {
+            val added = changes?.added?.toSet().orEmpty()
+            incoming.map { name -> (if (name in added) "Added request" else "Requested") to name } +
+                changes?.removed.orEmpty().map { "Removed request" to it }
+        }
+        if (rows.isNotEmpty()) {
+            TextButton(onClick = { expanded = !expanded }) {
+                Text(if (expanded) "Hide permission names" else "Review permission names")
+            }
+            if (expanded) {
+                rows.take(limit).forEach { (kind, name) ->
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(kind, style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        SelectionContainer { Text(name, style = MaterialTheme.typography.bodyMedium) }
+                    }
+                }
+                if (limit < rows.size) {
+                    TextButton(onClick = { limit += 20 }) { Text("Show more permission names") }
+                }
+            }
+        }
+    }
 }
