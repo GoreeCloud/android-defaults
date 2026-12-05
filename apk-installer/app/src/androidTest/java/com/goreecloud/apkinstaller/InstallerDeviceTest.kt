@@ -200,6 +200,7 @@ class InstallerDeviceTest {
         assertFalse(prefs.contains("id") || prefs.contains("token") || prefs.contains("awaiting_confirmation"))
         assertTrue(shell("pm path " + fixture).contains("package:"))
         await("Success message visible in installer") { visibleStatus(success) }
+        await("Compact completion heading visible") { visibleStatus("Installation complete") }
     }
     private fun requireDisposable() {
         assertEquals("true", InstrumentationRegistry.getArguments().getString("disposableEmulator"))
