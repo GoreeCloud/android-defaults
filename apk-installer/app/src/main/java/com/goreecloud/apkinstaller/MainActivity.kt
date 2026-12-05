@@ -101,7 +101,19 @@ class MainActivity : ComponentActivity() {
                                     }
                                     Text("Application name is supplied by the APK, not verified publisher identity.",
                                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    DetailLine("Version", p.version)
+                                    DetailLine("Incoming version", p.version)
+                                    DetailLine("Incoming version code", p.incomingVersionCode?.toString() ?: "Unavailable")
+                                    DetailLine("Installed version", p.installedVersionName ?: "Not visible or not installed")
+                                    p.installedVersionCode?.let { DetailLine("Installed version code", it.toString()) }
+                                    val relationship = comparePackageVersions(p.incomingVersionCode, p.installedVersionCode)
+                                    Text(when (relationship) {
+                                        VersionRelationship.NEWER -> "Incoming version code is newer."
+                                        VersionRelationship.SAME -> "Version codes match; package contents may differ."
+                                        VersionRelationship.OLDER -> "Incoming version code is older. Android may refuse a downgrade."
+                                        VersionRelationship.UNAVAILABLE -> "Version comparison unavailable. Android restricts package visibility."
+                                    }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("Snapshot at import. Version comparison does not verify signatures or authorize replacement.",
+                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     DetailLine("File size", Formatter.formatFileSize(this@MainActivity, p.receipt.size))
                                     DetailLine("Minimum Android API", p.minSdk.toString())
                                     DetailLine("Target API", p.targetSdk.toString())

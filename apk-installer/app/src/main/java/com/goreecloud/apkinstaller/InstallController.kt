@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
+import android.content.pm.PackageInfo
 import android.net.Uri
 import android.os.Build
 import java.io.File
@@ -14,12 +15,19 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 internal data class PackagePreview(val file: File, val packageName: String, val version: String,
-    val minSdk: Int, val targetSdk: Int, val receipt: CopyReceipt, val label: String = packageName)
+    val minSdk: Int, val targetSdk: Int, val receipt: CopyReceipt, val label: String = packageName,
+    val incomingVersionCode: Long? = null, val installedVersionCode: Long? = null,
+    val installedVersionName: String? = null)
 internal data class ArchivePreview(val inventory: ArchiveInventory, val receipt: CopyReceipt)
 private data class ImportPreview(val apk: PackagePreview? = null, val archive: ArchivePreview? = null)
 internal data class ScreenState(val busy: Boolean = false, val preview: PackagePreview? = null,
     val message: String = "Choose an APK or package archive to inspect.", val pending: Boolean = false, val active: Boolean = false,
     val archive: ArchivePreview? = null)
+
+@Suppress("DEPRECATION")
+private fun numericVersion(info: PackageInfo): Long? =
+    (if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong())
+        .takeIf { it >= 0L }
 
 internal object InstallController {
     private const val SOURCE_REQUIRED = "Allow APK Installer as an installation source in Android settings, then explicitly select Install again."
@@ -93,8 +101,17 @@ internal object InstallController {
                         app.sourceDir = file.absolutePath
                         app.publicSourceDir = file.absolutePath
                         val label = safePackageLabel(runCatching { app.loadLabel(c.packageManager) }.getOrNull(), info.packageName)
-                        ImportPreview(apk = PackagePreview(file, info.packageName, info.versionName ?: "Unknown",
-                            app.minSdkVersion, app.targetSdkVersion, receipt, label))
+                        // Query only the selected package. Android may hide installed packages;
+                        // a failed lookup is unavailable evidence, never proof of absence.
+                        @Suppress("DEPRECATION")
+                        val installed = runCatching {
+                            c.packageManager.getPackageInfo(info.packageName, 0)
+                        }.getOrNull()
+                        ImportPreview(apk = PackagePreview(file, info.packageName,
+                            safePackageLabel(info.versionName, "Unknown"),
+                            app.minSdkVersion, app.targetSdkVersion, receipt, label,
+                            numericVersion(info), installed?.let(::numericVersion),
+                            installed?.let { safePackageLabel(it.versionName, "Unknown") }))
                     } catch (e: Exception) { file.delete(); throw e }
                 }
             }
