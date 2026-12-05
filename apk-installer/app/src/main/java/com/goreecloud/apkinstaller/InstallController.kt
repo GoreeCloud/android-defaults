@@ -4,6 +4,7 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageInfo
 import android.net.Uri
@@ -22,7 +23,7 @@ internal data class ArchivePreview(val inventory: ArchiveInventory, val receipt:
 private data class ImportPreview(val apk: PackagePreview? = null, val archive: ArchivePreview? = null)
 internal data class ScreenState(val busy: Boolean = false, val preview: PackagePreview? = null,
     val message: String = "Choose an APK or package archive to inspect.", val pending: Boolean = false, val active: Boolean = false,
-    val archive: ArchivePreview? = null)
+    val archive: ArchivePreview? = null, val subject: SubmissionSubject? = null)
 
 @Suppress("DEPRECATION")
 private fun numericVersion(info: PackageInfo): Long? =
@@ -40,6 +41,21 @@ internal object InstallController {
     // process death is best-effort, not a guarantee that Android retained the token.
     private var heldConfirmation: PendingIntent? = null
     private fun prefs(c: Context) = c.getSharedPreferences("install_session", Context.MODE_PRIVATE)
+    // Single local status record, never a package library or a trust assertion.
+    private fun readSubject(p: SharedPreferences): SubmissionSubject? = runCatching {
+        SubmissionSubject.from(p.getString("submitted_package", null), p.getString("submitted_label", null),
+            p.getString("submitted_version", null), p.getLong("submitted_code", -1L))
+    }.getOrNull()
+
+    private fun SharedPreferences.Editor.withSubject(subject: SubmissionSubject?): SharedPreferences.Editor =
+        remove("submitted_package").remove("submitted_label").remove("submitted_version").remove("submitted_code").apply {
+            if (subject != null) {
+                putString("submitted_package", subject.packageName)
+                putString("submitted_label", subject.label)
+                putString("submitted_version", subject.version)
+                subject.versionCode?.let { putLong("submitted_code", it) }
+            }
+        }
     private fun owned(c: Context): List<Int>? =
         runCatching { c.packageManager.packageInstaller.mySessions.map { it.sessionId } }.getOrNull()
     private fun ticket(c: Context): PendingIntent? {
@@ -65,11 +81,16 @@ internal object InstallController {
         if (sessions == null || sessions.isNotEmpty()) {
             val pending = id >= 0 && sessions?.contains(id) == true && ticket(c) != null
             mutable.value = ScreenState(active = true, pending = pending,
+                subject = if (id >= 0 && sessions?.contains(id) == true) readSubject(p) else null,
                 message = if (pending) "Android requires confirmation. Continue to the system dialog."
                     else "An earlier installation is unresolved. Check status or request cancellation; no automatic retry.")
         } else if (id >= 0) {
             mutable.value = ScreenState(message = "Earlier installation outcome unavailable. Check Android app settings.")
-        } else if (saved != null) mutable.value = ScreenState(message = saved)
+        } else if (saved != null) {
+            val terminal = saved == "Android reported successful installation." ||
+                saved.startsWith("Android reported installation failure or cancellation (status ")
+            mutable.value = ScreenState(message = saved, subject = if (terminal) readSubject(p) else null)
+        }
         else mutable.value = ScreenState()
     }
     fun import(c: Context, uri: Uri) {
@@ -150,6 +171,7 @@ internal object InstallController {
             reconcile(c)
             return
         }
+        val subject = SubmissionSubject.from(preview.packageName, preview.label, preview.version, preview.incomingVersionCode)
         mutable.value = prior.copy(busy = true, message = "Preparing Android installation…")
         scope.launch {
             val result = withContext(Dispatchers.IO) {
@@ -166,7 +188,7 @@ internal object InstallController {
                         // including the small gap between createSession and this durable write.
                         check(prefs(c).edit().putInt("id", id).putString("token", token)
                             .putBoolean("awaiting_confirmation", false)
-                            .putString("status", "Preparing Android installation.").commit())
+                            .putString("status", "Preparing Android installation.").withSubject(subject).commit())
                         installer.openSession(id).use { session ->
                             val receipt = preview.file.inputStream().use { input ->
                                 session.openWrite("base.apk", 0, preview.receipt.size).use { output ->
@@ -192,7 +214,7 @@ internal object InstallController {
                 }
             }
             if (mutable.value.busy) {
-                if (result.isSuccess) mutable.value = ScreenState(active = true, message = "Waiting for Android installation review…")
+                if (result.isSuccess) mutable.value = ScreenState(active = true, subject = subject, message = "Waiting for Android installation review…")
                 else {
                     preview.file.delete()
                     reconcile(c)
@@ -223,24 +245,24 @@ internal object InstallController {
                 ConfirmationTicket.cancel(c, id, token)
                 heldConfirmation = null
             }
-            mutable.value = ScreenState(active = true, pending = created && persisted,
+            mutable.value = ScreenState(active = true, pending = created && persisted, subject = readSubject(p),
                 message = if (persisted) message else "Cannot retain Android confirmation. Check status or request cancellation.")
         } else if (status < 0) {
-            mutable.value = ScreenState(active = true, message = "Android reports an intermediate status ($status). Check session status.")
+            mutable.value = ScreenState(active = true, subject = readSubject(p), message = "Android reports an intermediate status ($status). Check session status.")
         } else {
             ConfirmationTicket.cancel(c, id, token)
             heldConfirmation = null
             val message = if (status == PackageInstaller.STATUS_SUCCESS) "Android reported successful installation."
                 else "Android reported installation failure or cancellation (status $status)."
             p.edit().remove("id").remove("token").remove("awaiting_confirmation").putString("status", message).commit()
-            mutable.value = ScreenState(message = message)
+            mutable.value = ScreenState(message = message, subject = readSubject(p))
         }
     }
     fun continueConfirmation(c: Context): Boolean {
         val sent = runCatching { ticket(c)?.send() ?: return false; true }.getOrDefault(false)
         if (sent) {
             heldConfirmation = null
-            mutable.value = ScreenState(active = true, message = "Confirmation sent to Android. Check session status if no result arrives.")
+            mutable.value = ScreenState(active = true, subject = readSubject(prefs(c)), message = "Confirmation sent to Android. Check session status if no result arrives.")
         }
         return sent
     }
@@ -271,7 +293,7 @@ internal object InstallController {
         val token = p.getString("token", null)
         if (id >= 0 && token != null) ConfirmationTicket.cancel(c, id, token)
         heldConfirmation = null
-        p.edit().remove("status").remove("id").remove("token").remove("awaiting_confirmation").apply()
+        p.edit().remove("status").remove("id").remove("token").remove("awaiting_confirmation").withSubject(null).apply()
         mutable.value = ScreenState()
     }
 }

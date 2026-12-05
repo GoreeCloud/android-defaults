@@ -74,6 +74,19 @@ class MainActivity : ComponentActivity() {
                                 })
                                 if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                                 Text(state.message, style = MaterialTheme.typography.bodyLarge)
+                                state.subject?.let { submitted ->
+                                    HorizontalDivider()
+                                    SectionLabel("SUBMITTED PACKAGE")
+                                    Text(submitted.label, style = MaterialTheme.typography.headlineSmall,
+                                        modifier = Modifier.semantics { heading() })
+                                    SelectionContainer {
+                                        Text(submitted.packageName, style = MaterialTheme.typography.bodyMedium)
+                                    }
+                                    DetailLine("Requested version", submitted.version)
+                                    submitted.versionCode?.let { DetailLine("Requested version code", it.toString()) }
+                                    Text("Recorded from the submitted APK. Not a fresh installed-version or signature check.",
+                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                                 if (emptyReview) {
                                     Spacer(Modifier.height(8.dp))
                                     Text("Review before you install", style = MaterialTheme.typography.headlineSmall,
@@ -103,14 +116,14 @@ class MainActivity : ComponentActivity() {
                                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     DetailLine("Incoming version", p.version)
                                     DetailLine("Incoming version code", p.incomingVersionCode?.toString() ?: "Unavailable")
-                                    DetailLine("Installed version", p.installedVersionName ?: "Not visible or not installed")
+                                    DetailLine("Installed version", p.installedVersionName ?: "Unavailable")
                                     p.installedVersionCode?.let { DetailLine("Installed version code", it.toString()) }
                                     val relationship = comparePackageVersions(p.incomingVersionCode, p.installedVersionCode)
                                     Text(when (relationship) {
                                         VersionRelationship.NEWER -> "Incoming version code is newer."
                                         VersionRelationship.SAME -> "Version codes match; package contents may differ."
                                         VersionRelationship.OLDER -> "Incoming version code is older. Android may refuse a downgrade."
-                                        VersionRelationship.UNAVAILABLE -> "Version comparison unavailable. Android restricts package visibility."
+                                        VersionRelationship.UNAVAILABLE -> "Installed version unavailable at import. The app may be absent or hidden by Android package visibility."
                                     }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Text("Snapshot at import. Version comparison does not verify signatures or authorize replacement.",
                                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

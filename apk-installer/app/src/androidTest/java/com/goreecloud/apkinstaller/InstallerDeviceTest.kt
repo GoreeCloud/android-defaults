@@ -168,8 +168,15 @@ class InstallerDeviceTest {
         assertEquals(success, state.message)
         assertFalse(state.active || state.busy || state.pending)
         assertNull(state.preview)
+        assertEquals(fixture, state.subject?.packageName)
+        assertEquals("APK Installer QA Fixture", state.subject?.label)
+        assertEquals("1.0", state.subject?.version)
+        assertEquals(1L, state.subject?.versionCode)
         val prefs = context.getSharedPreferences("install_session", Context.MODE_PRIVATE)
         assertEquals(success, prefs.getString("status", null))
+        assertEquals(fixture, prefs.getString("submitted_package", null))
+        assertEquals("1.0", prefs.getString("submitted_version", null))
+        assertEquals(1L, prefs.getLong("submitted_code", -1L))
         assertFalse(prefs.contains("id") || prefs.contains("token") || prefs.contains("awaiting_confirmation"))
         assertTrue(shell("pm path " + fixture).contains("package:"))
         await("Success message visible in installer") { visibleStatus(success) }
@@ -248,6 +255,7 @@ class InstallerDeviceTest {
             await("Android cancellation callback") { !InstallController.state.value.active && !InstallController.state.value.busy &&
                 InstallController.state.value.message.contains("failure or cancellation") }
             assertFalse(shell("pm path " + fixture).contains("package:"))
+            assertEquals(fixture, InstallController.state.value.subject?.packageName)
             checkpoint("Cancellation corroborated by package manager")
             awaitResumed()
 
@@ -312,6 +320,9 @@ class InstallerDeviceTest {
                 scenario.onActivity { InstallController.install(context) }
                 assertTrue(context.packageManager.packageInstaller.mySessions.isEmpty())
                 scenario.onActivity { InstallController.clear(context) }
+                assertNull(InstallController.state.value.subject)
+                val p = context.getSharedPreferences("install_session", Context.MODE_PRIVATE)
+                assertFalse(listOf("submitted_package", "submitted_label", "submitted_version", "submitted_code").any(p::contains))
             }
         } finally { file.delete() }
     }
