@@ -91,7 +91,41 @@ class InstallerDeviceTest {
         await("Disposable keyguard not showing") { !keyguard.isKeyguardLocked && power.isInteractive }
     }
 
+    // WindowManager's focused window is independent of accessibility's active
+    // root. These diagnostics are restricted to synthetic disposable fixtures.
+    private fun focusedWindowTitle(): String? {
+        requireDisposable()
+        val lines = shell("dumpsys window windows").lineSequence()
+            .filter { it.trimStart().startsWith("mCurrentFocus=") }.take(2).toList()
+        if (lines.size != 1) return null
+        val title = Regex("mCurrentFocus=Window\\{[0-9a-fA-F]+ u[0-9]+ ([^}]+)\\}")
+            .find(lines.single())?.groupValues?.get(1) ?: return null
+        return title.takeIf { it.length in 1..160 && it.all { c ->
+            c.isLetterOrDigit() || c in " ._/-:$"
+        } }
+    }
+
+    // Collapse only a positively identified notification shade on the fresh
+    // disposable device before an install session. Never interact with an
+    // unknown system window, keyguard, permission dialog or native confirmation.
+    private fun collapseVerifiedNotificationShade() {
+        requireDisposable()
+        if (keyguard.isKeyguardLocked || keyguard.isDeviceSecure || !power.isInteractive) return
+        if (InstallController.state.value.active ||
+            context.packageManager.packageInstaller.mySessions.isNotEmpty()) return
+        val focused = instrumentation.uiAutomation.windows.filter { it.isFocused }
+        if (focused.size != 1 || focused.single().type != AccessibilityWindowInfo.TYPE_SYSTEM ||
+            focused.single().root?.packageName?.toString() != "com.android.systemui") return
+        if (focusedWindowTitle() != "NotificationShade") return
+        checkpoint("Verified SystemUI notification shade before submission; collapsing shade only")
+        shell("cmd statusbar collapse")
+        await("Notification shade no longer focused", 10000L) {
+            focusedWindowTitle() != null && focusedWindowTitle() != "NotificationShade"
+        }
+    }
+
     private fun lifecycleSummary(): String {
+        requireDisposable()
         val counts = main {
             Stage.values().joinToString(",") { stage -> stage.name + "=" + activities(stage).size }
         }
@@ -110,10 +144,15 @@ class InstallerDeviceTest {
                 null -> "unavailable"
                 else -> "other"
             }
-            kind + ":type=" + window.type + ":focused=" + window.isFocused + ":active=" + window.isActive
+            val packageName = window.root?.packageName?.toString()?.takeIf {
+                it.length <= 160 && it.matches(Regex("[A-Za-z0-9_.]+"))
+            } ?: "unavailable"
+            kind + ":package=" + packageName + ":type=" + window.type +
+                ":focused=" + window.isFocused + ":active=" + window.isActive
         }
         return counts + "; foreground=" + category + "; activityFocus=" + focusedActivity +
-            "; interactive=" + power.isInteractive + "; keyguardLocked=" + keyguard.isKeyguardLocked + "; windows=" + windows
+            "; interactive=" + power.isInteractive + "; keyguardLocked=" + keyguard.isKeyguardLocked +
+            "; wmFocus=" + (focusedWindowTitle() ?: "unavailable") + "; windows=" + windows
     }
 
     private fun awaitResumed() {
@@ -145,6 +184,7 @@ class InstallerDeviceTest {
         while (!installerFocused() && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(200)
         if (!installerFocused()) {
             checkpoint("Before explicit installer launcher return: " + lifecycleSummary())
+            collapseVerifiedNotificationShade()
             val result = shell("am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n " +
                 context.packageName + "/.MainActivity")
             assertFalse("Explicit launcher return failed", result.contains("Error:", ignoreCase = true))
@@ -314,6 +354,7 @@ class InstallerDeviceTest {
             assertNull(comparePermissionRequests(inspected.incomingPermissions, inspected.installedPermissions))
             checkpoint("Inert fixture reports no requests and unavailable installed snapshot")
 
+            ensureFocusedInstaller("Installer focused before permission-denial test")
             await("installation source denied") { !context.packageManager.canRequestPackageInstalls() }
             onResumedActivity { InstallController.install(context) }
             assertTrue(InstallController.state.value.message.contains("Allow APK Installer"))
