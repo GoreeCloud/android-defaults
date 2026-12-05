@@ -6,10 +6,12 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -32,12 +34,30 @@ class InstallerDeviceTest {
     private fun await(label: String, timeout: Long = 45000L, condition: () -> Boolean) {
         val end = SystemClock.elapsedRealtime() + timeout
         while (SystemClock.elapsedRealtime() < end) {
-            if (condition()) return
+            if (condition()) {
+                checkpoint(label)
+                return
+            }
             SystemClock.sleep(200)
         }
         fail("Timed out: " + label + "; state=" + InstallController.state.value.message)
     }
-    private fun main(block: () -> Unit) = instrumentation.runOnMainSync(block)
+    // Only fixed synthetic test-stage labels are emitted, never URI or session tokens.
+    private fun checkpoint(label: String) {
+        instrumentation.sendStatus(2, Bundle().apply { putString("stream", "\nGC_APK_CHECKPOINT: $label\n") })
+    }
+
+    private fun awaitResumed(scenario: ActivityScenario<MainActivity>, afterSuccess: Boolean = false) {
+        await("Installer activity resumed") {
+            if (scenario.state == Lifecycle.State.RESUMED) true
+            else {
+                // Some system installers show a final success page. Dismiss only its
+                // exact Done control, and only after independently verifying success.
+                if (afterSuccess) tryClickSystemButton("Done")
+                false
+            }
+        }
+    }
     private fun requireDisposable() {
         assertEquals("true", InstrumentationRegistry.getArguments().getString("disposableEmulator"))
         assertTrue("Disposable emulator only", Build.HARDWARE.contains("ranchu") || Build.HARDWARE.contains("goldfish"))
@@ -83,61 +103,80 @@ class InstallerDeviceTest {
         val uri = FileProvider.getUriForFile(context, context.packageName + ".test-fixture", file)
         val view = Intent(Intent.ACTION_VIEW).setClass(context, MainActivity::class.java)
             .setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-        ActivityScenario.launch<MainActivity>(view).use { scenario ->
-            await("Open-with import") { InstallController.state.value.preview?.packageName == fixture }
-            assertTrue(InstallController.state.value.preview!!.receipt.size > 0L)
-            await("installation source denied") { !context.packageManager.canRequestPackageInstalls() }
-            scenario.onActivity { InstallController.install(context) }
-            assertTrue(InstallController.state.value.message.contains("Allow APK Installer"))
-            assertTrue(context.packageManager.packageInstaller.mySessions.isEmpty())
-            shell("appops set --user 0 " + context.packageName + " REQUEST_INSTALL_PACKAGES allow")
-            await("installation source allowed") { context.packageManager.canRequestPackageInstalls() }
+        try {
+            ActivityScenario.launch<MainActivity>(view).use { scenario ->
+                try {
+                    await("Open-with import") { InstallController.state.value.preview?.packageName == fixture }
+                    assertTrue(InstallController.state.value.preview!!.receipt.size > 0L)
+                    await("installation source denied") { !context.packageManager.canRequestPackageInstalls() }
+                    scenario.onActivity { InstallController.install(context) }
+                    assertTrue(InstallController.state.value.message.contains("Allow APK Installer"))
+                    assertTrue(context.packageManager.packageInstaller.mySessions.isEmpty())
+                    checkpoint("Denied source created no session")
+                    shell("appops set --user 0 " + context.packageName + " REQUEST_INSTALL_PACKAGES allow")
+                    await("installation source allowed") { context.packageManager.canRequestPackageInstalls() }
 
-            scenario.onActivity { InstallController.install(context) }
-            await("first native confirmation ticket") { InstallController.state.value.pending }
-            scenario.onActivity { assertTrue(InstallController.continueConfirmation(context)) }
-            clickSystemButton("Cancel")
-            await("Android cancellation callback") { !InstallController.state.value.active && !InstallController.state.value.busy &&
-                InstallController.state.value.message.contains("failure or cancellation") }
-            assertFalse(shell("pm path " + fixture).contains("package:"))
+                    scenario.onActivity { InstallController.install(context) }
+                    await("first native confirmation ticket") { InstallController.state.value.pending }
+                    scenario.onActivity { assertTrue(InstallController.continueConfirmation(context)) }
+                    clickSystemButton("Cancel")
+                    await("Android cancellation callback") { !InstallController.state.value.active && !InstallController.state.value.busy &&
+                        InstallController.state.value.message.contains("failure or cancellation") }
+                    assertFalse(shell("pm path " + fixture).contains("package:"))
+                    checkpoint("Cancellation corroborated by package manager")
+                    awaitResumed(scenario)
 
-            // A share import is still inspection-only and does not create an install session.
-            val send = Intent(Intent.ACTION_SEND).setClass(context, MainActivity::class.java).setType(mime)
-                .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            scenario.onActivity { it.startActivity(send) }
-            await("share import") { InstallController.state.value.preview?.packageName == fixture }
-            assertTrue(context.packageManager.packageInstaller.mySessions.isEmpty())
-            scenario.onActivity { InstallController.install(context) }
-            await("second native confirmation ticket") { InstallController.state.value.pending }
-            scenario.onActivity { assertTrue(InstallController.continueConfirmation(context)) }
-            clickSystemButton("Install")
-            await("Android success callback") { InstallController.state.value.message.contains("successful installation") }
-            assertTrue(shell("pm path " + fixture).contains("package:"))
+                    // A share import is still inspection-only and does not create an install session.
+                    val send = Intent(Intent.ACTION_SEND).setClass(context, MainActivity::class.java).setType(mime)
+                        .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    scenario.onActivity { it.startActivity(send) }
+                    await("share import") { InstallController.state.value.preview?.packageName == fixture }
+                    assertTrue(context.packageManager.packageInstaller.mySessions.isEmpty())
+                    checkpoint("Share import created no session")
+                    scenario.onActivity { InstallController.install(context) }
+                    await("second native confirmation ticket") { InstallController.state.value.pending }
+                    scenario.onActivity { assertTrue(InstallController.continueConfirmation(context)) }
+                    clickSystemButton("Install")
+                    await("Android success callback") {
+                        val state = InstallController.state.value
+                        !state.active && !state.busy && state.message.contains("successful installation")
+                    }
+                    assertTrue(shell("pm path " + fixture).contains("package:"))
+                    checkpoint("Success corroborated by package manager")
+                    awaitResumed(scenario, afterSuccess = true)
+                    checkpoint("Ready for activity teardown")
+                } catch (failure: Throwable) {
+                    // Preserve evidence of a functional failure even if scenario.close also fails.
+                    checkpoint("Functional test failed: " + failure.javaClass.simpleName)
+                    throw failure
+                }
+            }
+            checkpoint("Activity teardown completed")
+        } finally {
+            file.delete()
         }
-        file.delete()
     }
 
     private fun clickSystemButton(label: String) {
+        await("Android system " + label + " button") { tryClickSystemButton(label) }
+    }
+
+    private fun tryClickSystemButton(label: String): Boolean {
         val allowed = setOf("com.android.packageinstaller", "com.google.android.packageinstaller",
             "com.android.permissioncontroller", "com.google.android.permissioncontroller")
-        var clicked = false
-        await("Android system " + label + " button") {
-            val root = instrumentation.uiAutomation.rootInActiveWindow ?: return@await false
-            if (root.packageName?.toString() !in allowed) return@await false
-            val matches = root.findAccessibilityNodeInfosByText(label)
-            for (node in matches) {
-                if (!node.text?.toString().equals(label, ignoreCase = true)) continue
-                var current: AccessibilityNodeInfo? = node
-                while (current != null) {
-                    if (current.isEnabled && current.isClickable && current.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-                        clicked = true
-                        break
-                    }
-                    current = current.parent
+        val root = instrumentation.uiAutomation.rootInActiveWindow ?: return false
+        if (root.packageName?.toString() !in allowed) return false
+        val matches = root.findAccessibilityNodeInfosByText(label)
+        for (node in matches) {
+            if (!node.text?.toString().equals(label, ignoreCase = true)) continue
+            var current: AccessibilityNodeInfo? = node
+            while (current != null) {
+                if (current.isEnabled && current.isClickable && current.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                    return true
                 }
-                if (clicked) break
+                current = current.parent
             }
-            clicked
         }
+        return false
     }
 }
