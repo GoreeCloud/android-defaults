@@ -233,6 +233,13 @@ class InstallerDeviceTest {
             checkpoint("Denied source created no session")
             shell("appops set --user 0 " + context.packageName + " REQUEST_INSTALL_PACKAGES allow")
             await("installation source allowed") { context.packageManager.canRequestPackageInstalls() }
+            val previewAfterDenial = InstallController.state.value.preview
+            onResumedActivity { InstallController.refreshInstallPermission(context) }
+            assertTrue(InstallController.state.value.message.startsWith("Installation source allowed."))
+            assertEquals(previewAfterDenial, InstallController.state.value.preview)
+            assertFalse(InstallController.state.value.active || InstallController.state.value.busy)
+            assertTrue(context.packageManager.packageInstaller.mySessions.isEmpty())
+            checkpoint("Permission refresh preserved preview and created no session")
 
             onResumedActivity { InstallController.install(context) }
             await("first native confirmation ticket") { InstallController.state.value.pending }
