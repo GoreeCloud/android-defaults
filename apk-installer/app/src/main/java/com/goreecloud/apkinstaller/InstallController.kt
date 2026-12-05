@@ -14,7 +14,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 internal data class PackagePreview(val file: File, val packageName: String, val version: String,
-    val minSdk: Int, val targetSdk: Int, val receipt: CopyReceipt)
+    val minSdk: Int, val targetSdk: Int, val receipt: CopyReceipt, val label: String = packageName)
 internal data class ArchivePreview(val inventory: ArchiveInventory, val receipt: CopyReceipt)
 private data class ImportPreview(val apk: PackagePreview? = null, val archive: ArchivePreview? = null)
 internal data class ScreenState(val busy: Boolean = false, val preview: PackagePreview? = null,
@@ -89,8 +89,12 @@ internal object InstallController {
                             ?: error("Android could not parse this APK.")
                         val app = info.applicationInfo ?: error("Missing application metadata.")
                         require(app.minSdkVersion <= Build.VERSION.SDK_INT) { "This APK needs a newer Android version." }
+                        // Read label from the privately staged archive; never treat it as signer identity.
+                        app.sourceDir = file.absolutePath
+                        app.publicSourceDir = file.absolutePath
+                        val label = safePackageLabel(runCatching { app.loadLabel(c.packageManager) }.getOrNull(), info.packageName)
                         ImportPreview(apk = PackagePreview(file, info.packageName, info.versionName ?: "Unknown",
-                            app.minSdkVersion, app.targetSdkVersion, receipt))
+                            app.minSdkVersion, app.targetSdkVersion, receipt, label))
                     } catch (e: Exception) { file.delete(); throw e }
                 }
             }
