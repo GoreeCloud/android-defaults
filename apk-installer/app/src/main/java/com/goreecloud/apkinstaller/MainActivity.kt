@@ -121,6 +121,11 @@ class MainActivity : ComponentActivity() {
                                     Fingerprint(p.receipt.sha256)
                                     Text("Hash identifies the imported bytes, not publisher trust or malware safety.",
                                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    SectionLabel("ANDROID SECURITY CHECKS")
+                                    Text("Android may require additional checks before installation. On devices with Google Play Protect, choosing a scan can send app details to Google for security evaluation.",
+                                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("APK Installer does not submit the package for an external scan. Review any system prompt and make your own decision. Keep device protections enabled.",
+                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     TextButton(onClick = { InstallController.clear(applicationContext) },
                                         enabled = idle) { Text("Clear package") }
                                     TextButton(onClick = choosePackage, enabled = idle) { Text("Choose another APK") }
@@ -145,9 +150,11 @@ class MainActivity : ComponentActivity() {
                                         style = MaterialTheme.typography.titleLarge,
                                         modifier = Modifier.semantics { heading() })
                                     Text(if (state.pending) "Continue to Android, then choose Install or Cancel in the system dialog."
-                                        else "Android controls the outcome. No second installation is started automatically.",
+                                        else "Android controls the outcome, including any additional security checks. No second installation is started automatically.",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("If a system security prompt appears, review it on your device. APK Installer cannot determine whether a scan is running or has passed.",
+                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     OutlinedButton(onClick = { InstallController.checkUnresolved(applicationContext) },
                                         modifier = Modifier.fillMaxWidth()) { Text("Check session status") }
                                     TextButton(onClick = { cancelDialog = true }) { Text("Request cancellation") }
