@@ -38,7 +38,7 @@ class MainActivity : ComponentActivity() {
                     Column(Modifier.safeDrawingPadding().fillMaxSize().verticalScroll(rememberScrollState())
                         .padding(horizontal = 24.dp, vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                         Text("APK Installer", style = MaterialTheme.typography.headlineLarge)
-                        Text("Inspect and install Android packages.", style = MaterialTheme.typography.bodyLarge)
+                        Text("Inspect first. Install on your terms.", style = MaterialTheme.typography.bodyLarge)
                         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
                             Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Text("Install a package", style = MaterialTheme.typography.titleLarge)

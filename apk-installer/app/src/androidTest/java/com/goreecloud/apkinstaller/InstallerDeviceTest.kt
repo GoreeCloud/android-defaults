@@ -16,6 +16,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import java.io.File
+import java.util.ArrayDeque
 import java.util.concurrent.FutureTask
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -84,6 +85,39 @@ class InstallerDeviceTest {
         await("Installer activity resumed") { resumed() }
     }
 
+    private fun continueFromFocusedInstaller() {
+        await("Installer window focused before confirmation") {
+            main { activities(Stage.RESUMED).any { !it.isFinishing && !it.isDestroyed && it.hasWindowFocus() } } &&
+                instrumentation.uiAutomation.rootInActiveWindow?.packageName?.toString() == context.packageName
+        }
+        onResumedActivity {
+            assertTrue("Confirmation must originate from a focused installer", it.hasWindowFocus())
+            assertTrue(InstallController.continueConfirmation(it))
+        }
+    }
+
+    // Compose virtual nodes may not implement platform text search. Traverse the
+    // bounded live accessibility tree instead; require visible exact UI text.
+    private fun visibleStatus(label: String): Boolean {
+        val root = instrumentation.uiAutomation.rootInActiveWindow ?: return false
+        if (root.packageName?.toString() != context.packageName) return false
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var visited = 0
+        while (queue.isNotEmpty() && visited < 512) {
+            val node = queue.removeFirst()
+            visited++
+            if (node.packageName?.toString() != context.packageName) continue
+            if (node.isVisibleToUser && (node.text?.toString() == label ||
+                    node.contentDescription?.toString() == label)) return true
+            for (i in 0 until node.childCount) {
+                if (visited + queue.size >= 512) break
+                node.getChild(i)?.let { queue.addLast(it) }
+            }
+        }
+        return false
+    }
+
     private fun onResumedActivity(block: (MainActivity) -> Unit) {
         awaitResumed()
         main {
@@ -138,11 +172,7 @@ class InstallerDeviceTest {
         assertEquals(success, prefs.getString("status", null))
         assertFalse(prefs.contains("id") || prefs.contains("token") || prefs.contains("awaiting_confirmation"))
         assertTrue(shell("pm path " + fixture).contains("package:"))
-        await("Success message visible in installer") {
-            val root = instrumentation.uiAutomation.rootInActiveWindow ?: return@await false
-            root.packageName?.toString() == context.packageName &&
-                root.findAccessibilityNodeInfosByText(success).any { it.text?.toString() == success && it.isVisibleToUser }
-        }
+        await("Success message visible in installer") { visibleStatus(success) }
     }
     private fun requireDisposable() {
         assertEquals("true", InstrumentationRegistry.getArguments().getString("disposableEmulator"))
@@ -206,7 +236,7 @@ class InstallerDeviceTest {
 
             onResumedActivity { InstallController.install(context) }
             await("first native confirmation ticket") { InstallController.state.value.pending }
-            onResumedActivity { assertTrue(InstallController.continueConfirmation(context)) }
+            continueFromFocusedInstaller()
             clickSystemButton("Cancel")
             await("Android cancellation callback") { !InstallController.state.value.active && !InstallController.state.value.busy &&
                 InstallController.state.value.message.contains("failure or cancellation") }
@@ -223,7 +253,7 @@ class InstallerDeviceTest {
             checkpoint("Share import created no session")
             onResumedActivity { InstallController.install(context) }
             await("second native confirmation ticket") { InstallController.state.value.pending }
-            onResumedActivity { assertTrue(InstallController.continueConfirmation(context)) }
+            continueFromFocusedInstaller()
             clickSystemButton("Install")
             await("Android success callback") {
                 val state = InstallController.state.value
