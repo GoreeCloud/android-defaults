@@ -1,6 +1,7 @@
 package com.goreecloud.apkinstaller
 
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.app.KeyguardManager
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
@@ -8,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
+import android.os.PowerManager
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
@@ -69,6 +71,26 @@ class InstallerDeviceTest {
         activities(Stage.RESUMED).any { !it.isFinishing && !it.isDestroyed }
     }
 
+    private val power: PowerManager get() = context.getSystemService(PowerManager::class.java)
+    private val keyguard: KeyguardManager get() = context.getSystemService(KeyguardManager::class.java)
+
+    // Prepare the fresh, unsecured disposable CI emulator before starting any
+    // package session. Never dismiss a credential-protected lock or a consent UI.
+    private fun prepareInteractiveDisplay() {
+        requireDisposable()
+        assertFalse("CI must not use a credential-protected device", keyguard.isDeviceSecure)
+        assertTrue("No install sessions during display setup", context.packageManager.packageInstaller.mySessions.isEmpty())
+        checkpoint("Initial display interactive=" + power.isInteractive + "; keyguardLocked=" + keyguard.isKeyguardLocked)
+        shell("svc power stayon true")
+        if (!power.isInteractive) shell("input keyevent KEYCODE_WAKEUP")
+        await("Disposable display interactive") { power.isInteractive }
+        if (keyguard.isKeyguardLocked) {
+            assertFalse("Refusing secure keyguard dismissal", keyguard.isDeviceSecure)
+            shell("wm dismiss-keyguard")
+        }
+        await("Disposable keyguard not showing") { !keyguard.isKeyguardLocked && power.isInteractive }
+    }
+
     private fun lifecycleSummary(): String {
         val counts = main {
             Stage.values().joinToString(",") { stage -> stage.name + "=" + activities(stage).size }
@@ -90,7 +112,8 @@ class InstallerDeviceTest {
             }
             kind + ":type=" + window.type + ":focused=" + window.isFocused + ":active=" + window.isActive
         }
-        return counts + "; foreground=" + category + "; activityFocus=" + focusedActivity + "; windows=" + windows
+        return counts + "; foreground=" + category + "; activityFocus=" + focusedActivity +
+            "; interactive=" + power.isInteractive + "; keyguardLocked=" + keyguard.isKeyguardLocked + "; windows=" + windows
     }
 
     private fun awaitResumed() {
@@ -116,6 +139,8 @@ class InstallerDeviceTest {
     // clearing, permission grant, system dialog dismissal or consent automation here.
     private fun ensureFocusedInstaller(reason: String) {
         requireDisposable()
+        assertTrue("Display must remain interactive", power.isInteractive)
+        assertFalse("Keyguard must not cover the installer", keyguard.isKeyguardLocked)
         val deadline = SystemClock.elapsedRealtime() + 5000L
         while (!installerFocused() && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(200)
         if (!installerFocused()) {
@@ -277,6 +302,7 @@ class InstallerDeviceTest {
             automation.serviceInfo = automation.serviceInfo.apply {
                 flags = originalFlags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
             }
+            prepareInteractiveDisplay()
             assertFalse("Fresh test must not have a resumed installer", resumed())
             context.startActivity(view)
             awaitResumed()
