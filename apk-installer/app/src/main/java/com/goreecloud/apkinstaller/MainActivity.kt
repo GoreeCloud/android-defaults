@@ -101,13 +101,30 @@ class MainActivity : ComponentActivity() {
                                     }
                                     Text("Application name is supplied by the APK, not verified publisher identity.",
                                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    DetailLine("Version", p.version)
+                                    DetailLine("Incoming version", p.version)
+                                    DetailLine("Incoming version code", p.incomingVersionCode?.toString() ?: "Unavailable")
+                                    DetailLine("Installed version", p.installedVersionName ?: "Not visible or not installed")
+                                    p.installedVersionCode?.let { DetailLine("Installed version code", it.toString()) }
+                                    val relationship = comparePackageVersions(p.incomingVersionCode, p.installedVersionCode)
+                                    Text(when (relationship) {
+                                        VersionRelationship.NEWER -> "Incoming version code is newer."
+                                        VersionRelationship.SAME -> "Version codes match; package contents may differ."
+                                        VersionRelationship.OLDER -> "Incoming version code is older. Android may refuse a downgrade."
+                                        VersionRelationship.UNAVAILABLE -> "Version comparison unavailable. Android restricts package visibility."
+                                    }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("Snapshot at import. Version comparison does not verify signatures or authorize replacement.",
+                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     DetailLine("File size", Formatter.formatFileSize(this@MainActivity, p.receipt.size))
                                     DetailLine("Minimum Android API", p.minSdk.toString())
                                     DetailLine("Target API", p.targetSdk.toString())
                                     HorizontalDivider()
                                     Fingerprint(p.receipt.sha256)
                                     Text("Hash identifies the imported bytes, not publisher trust or malware safety.",
+                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    SectionLabel("ANDROID SECURITY CHECKS")
+                                    Text("Android may require additional checks before installation. On devices with Google Play Protect, choosing a scan can send app details to Google for security evaluation.",
+                                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("APK Installer does not submit the package for an external scan. Review any system prompt and make your own decision. Keep device protections enabled.",
                                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     TextButton(onClick = { InstallController.clear(applicationContext) },
                                         enabled = idle) { Text("Clear package") }
@@ -133,9 +150,11 @@ class MainActivity : ComponentActivity() {
                                         style = MaterialTheme.typography.titleLarge,
                                         modifier = Modifier.semantics { heading() })
                                     Text(if (state.pending) "Continue to Android, then choose Install or Cancel in the system dialog."
-                                        else "Android controls the outcome. No second installation is started automatically.",
+                                        else "Android controls the outcome, including any additional security checks. No second installation is started automatically.",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("If a system security prompt appears, review it on your device. APK Installer cannot determine whether a scan is running or has passed.",
+                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     OutlinedButton(onClick = { InstallController.checkUnresolved(applicationContext) },
                                         modifier = Modifier.fillMaxWidth()) { Text("Check session status") }
                                     TextButton(onClick = { cancelDialog = true }) { Text("Request cancellation") }
