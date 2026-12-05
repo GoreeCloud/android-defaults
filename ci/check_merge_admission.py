@@ -17,7 +17,7 @@ APPROVED = {
     "ReactiveCircus/android-emulator-runner": "a421e43855164a8197daf9d8d40fe71c6996bb0d",
     "android-actions/setup-android": "be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd",
 }
-WORKFLOWS = ("contacts.yml", "dialer.yml", "admission.yml")
+WORKFLOWS = ("contacts.yml", "dialer.yml", "admission.yml", "android-apk-installer.yml")
 USE_PATTERN = re.compile(r"^\s*(?:-\s*)?uses:\s*([^\s#]+)", re.MULTILINE)
 
 

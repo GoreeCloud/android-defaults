@@ -27,7 +27,7 @@ class MergeAdmissionTests(unittest.TestCase):
 
     def test_accepts_explicit_always_on_main_and_source_specific_workflows(self):
         self.assertEqual(verify(self.workflows),
-                         ["admission.yml", "contacts.yml", "dialer.yml"])
+                         ["admission.yml", "android-apk-installer.yml", "contacts.yml", "dialer.yml"])
 
     def test_rejects_broken_or_unapproved_action_pins(self):
         self.change("admission.yml",

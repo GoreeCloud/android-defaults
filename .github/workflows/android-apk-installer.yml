@@ -1,0 +1,45 @@
+name: Android APK Installer CI
+on:
+  pull_request:
+    paths:
+      - "apk-installer/**"
+      - ".github/workflows/android-apk-installer.yml"
+      - "ci/**"
+  push:
+    branches: [main]
+    paths:
+      - "apk-installer/**"
+      - ".github/workflows/android-apk-installer.yml"
+      - "ci/**"
+permissions:
+  contents: read
+concurrency:
+  group: apk-installer-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  apk-installer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
+        with:
+          gradle-version: '9.4.1'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+        with:
+          packages: platform-tools
+      - run: sdkmanager --install "platforms;android-37.1" "build-tools;36.0.0"
+      - name: Unit tests, debug compile and lint
+        working-directory: apk-installer
+        run: gradle :app:testDebugUnitTest :gc-ui-compose:testDebugUnitTest :app:assembleDebug :app:lintDebug --no-daemon
+      - name: Verify debug APK signature and digest
+        run: |
+          apk=apk-installer/app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$apk"
+          sha256sum "$apk"

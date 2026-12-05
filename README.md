@@ -16,6 +16,10 @@ The [legacy monorepo Contacts module](contacts/) and [its original documentation
 
 Other products, including Clock, may be developed in separate pull requests; their existence in a PR does not mean they are on this branch.
 
+## GoreeCloud APK Installer
+
+[APK Installer](apk-installer/) is an Android-only Kotlin/Compose development preview for local single-APK inspection and Android-authorized installation. No runtime or release acceptance is claimed. See its module README for limits.
+
 ## License and source boundaries
 
 The current GoreeCloud-authored source, tests and documentation on this default branch are available under the [MIT License](LICENSE), copyright (c) 2026 GoreeCloud, subject to applicable component rights. The legacy Contacts mirror retains its source history and attribution. The former standalone Contacts repository and its separate license are no longer accessible on GitHub; do not assume this root license automatically governs any separately recovered source.
