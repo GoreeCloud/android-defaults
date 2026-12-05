@@ -85,11 +85,30 @@ class InstallerDeviceTest {
         await("Installer activity resumed") { resumed() }
     }
 
-    private fun continueFromFocusedInstaller() {
-        await("Installer window focused before confirmation") {
-            main { activities(Stage.RESUMED).any { !it.isFinishing && !it.isDestroyed && it.hasWindowFocus() } } &&
-                instrumentation.uiAutomation.rootInActiveWindow?.packageName?.toString() == context.packageName
+    private fun installerFocused(): Boolean =
+        main { activities(Stage.RESUMED).any { !it.isFinishing && !it.isDestroyed && it.hasWindowFocus() } } &&
+            instrumentation.uiAutomation.rootInActiveWindow?.packageName?.toString() == context.packageName
+
+    // Model a normal launcher selection on the disposable emulator only. No task
+    // clearing, permission grant, system dialog dismissal or consent automation here.
+    private fun ensureFocusedInstaller(reason: String) {
+        requireDisposable()
+        val deadline = SystemClock.elapsedRealtime() + 5000L
+        while (!installerFocused() && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(200)
+        if (!installerFocused()) {
+            checkpoint("Before explicit installer launcher return: " + lifecycleSummary())
+            val result = shell("am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n " +
+                context.packageName + "/.MainActivity")
+            assertFalse("Explicit launcher return failed", result.contains("Error:", ignoreCase = true))
+            checkpoint("After explicit installer launcher return: " + lifecycleSummary())
         }
+        await(reason) { installerFocused() }
+    }
+
+    private fun continueFromFocusedInstaller() {
+        assertTrue("A genuine pending ticket is required", InstallController.state.value.pending)
+        ensureFocusedInstaller("Installer window focused before confirmation")
+        assertTrue("Pending ticket must survive launcher return", InstallController.state.value.pending)
         onResumedActivity {
             assertTrue("Confirmation must originate from a focused installer", it.hasWindowFocus())
             assertTrue(InstallController.continueConfirmation(it))
@@ -161,6 +180,7 @@ class InstallerDeviceTest {
             checkpoint("After launcher return: " + lifecycleSummary())
             awaitResumed()
         }
+        ensureFocusedInstaller("Installer window focused after success")
         onResumedActivity { assertFalse("Returned activity must not be finishing", it.isFinishing) }
         val success = "Android reported successful installation."
         await("No outstanding installer sessions after return") { context.packageManager.packageInstaller.mySessions.isEmpty() }
@@ -277,12 +297,32 @@ class InstallerDeviceTest {
             assertTrue(shell("pm path " + fixture).contains("package:"))
             checkpoint("Success corroborated by package manager")
             returnAfterSuccess()
+            // Exercise dismissal while the actual successful submission is still present.
+            assertEquals(fixture, InstallController.state.value.subject?.packageName)
+            onResumedActivity { InstallController.clear(context) }
+            assertNull(InstallController.state.value.subject)
+            val cleared = context.getSharedPreferences("install_session", Context.MODE_PRIVATE)
+            assertFalse(listOf("submitted_package", "submitted_label", "submitted_version", "submitted_code").any(cleared::contains))
+            assertFalse(cleared.contains("status"))
+            checkpoint("Successful submission record dismissed and removed")
             checkpoint("Ready for activity teardown")
         } catch (failure: Throwable) {
             primaryFailure = failure
             checkpoint("Functional test failed: " + failure.javaClass.simpleName)
             throw failure
         } finally {
+            try {
+                // On a failed test only, abandon the disposable test's own sessions.
+                // Keep the original failure; do not manufacture a success callback.
+                if (primaryFailure != null && InstallController.state.value.active) {
+                    requireDisposable()
+                    main { InstallController.requestCancellation(context) }
+                    await("Failed-test owned session cleanup") { context.packageManager.packageInstaller.mySessions.isEmpty() }
+                }
+            } catch (cleanup: Throwable) {
+                val primary = primaryFailure
+                if (primary != null) primary.addSuppressed(cleanup) else throw cleanup
+            }
             try {
                 finishTestActivities()
             } catch (cleanup: Throwable) {
