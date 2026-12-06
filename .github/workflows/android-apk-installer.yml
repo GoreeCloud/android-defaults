@@ -42,6 +42,8 @@ jobs:
           umask 077
           mkdir "$RUNNER_TEMP/gc-apk-bundle"
           bash apk-installer/ci/build-fixture.sh "$RUNNER_TEMP/gc-apk-bundle/fixture.apk"
+      - name: PackageGuard host signature controls
+        run: python3 apk-installer/ci/test_packageguard_host.py
       - name: Unit tests, debug and instrumentation compile, and lint
         working-directory: apk-installer
         run: gradle :app:testDebugUnitTest :gc-ui-compose:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug --no-daemon
