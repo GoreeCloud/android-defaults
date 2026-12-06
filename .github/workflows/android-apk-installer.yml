@@ -89,3 +89,43 @@ jobs:
           script: |
             bash apk-installer/ci/test_packageguard_art.sh
             bash apk-installer/ci/device-smoke.sh
+  packageguard-min-api:
+    name: PackageGuard API 26 shell-context qualification
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+        with:
+          packages: platform-tools
+      - run: sdkmanager --install "platforms;android-37.1" "build-tools;36.0.0"
+      - name: Pinned PackageGuard candidate JVM and ART preparation
+        run: |
+          set -euo pipefail
+          umask 077
+          candidate="$RUNNER_TEMP/gc-apksig-9.5.0.jar"
+          curl --fail --silent --show-error --proto '=https' --max-time 60 --max-filesize 506609 --output "$candidate" https://dl.google.com/dl/android/maven2/com/android/tools/build/apksig/9.5.0/apksig-9.5.0.jar
+          test "$(stat -c %s "$candidate")" = 506609
+          printf '%s  %s\n' 7ae2e5980c77d853e3513074ee7c822bbdcdcde1668889d17faa7fe8bc8aa821 "$candidate" | sha256sum -c -
+          python3 apk-installer/ci/test_packageguard_api.py "$candidate"
+          python3 apk-installer/ci/prepare_packageguard_art.py "$candidate" "$RUNNER_TEMP/gc-packageguard-art"
+          printf 'GC_PACKAGEGUARD_ART_DIGEST=%s\n' "$(sha256sum "$RUNNER_TEMP/gc-packageguard-art/SHA256SUMS" | cut -d' ' -f1)" >> "$GITHUB_ENV"
+      - name: Enable KVM on disposable hosted runner
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Minimum supported Android ART experiment
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 26
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          script: bash apk-installer/ci/test_packageguard_art.sh 26

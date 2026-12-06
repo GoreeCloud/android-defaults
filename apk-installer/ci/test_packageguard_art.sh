@@ -4,7 +4,13 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]] || exit 2
 source ci/emulator-only.sh
-serial="$(goreecloud_require_disposable_emulator 35)"
+[[ "$#" -le 1 ]] || exit 2
+expected_api="${1:-35}"
+case "$expected_api" in
+  26|35) ;;
+  *) exit 2 ;;
+esac
+serial="$(goreecloud_require_disposable_emulator "$expected_api")"
 [[ "$(adb devices | awk 'NR>1 && $2=="device"{print $1}')" == "$serial" ]] || exit 2
 adb_target=(adb -s "$serial")
 bundle="${RUNNER_TEMP:?}/gc-packageguard-art"
@@ -33,4 +39,4 @@ done
 result="$(timeout 90 "${adb_target[@]}" shell dalvikvm -cp "$remote/probe.jar" PackageGuardApiProbe "$remote/positive.apk" "$remote/other.apk" "$remote/tampered.apk" "$cert")"
 printf '%s\n' "$result"
 grep -Fxq 'PACKAGEGUARD_API: 9/9 verification assertions passed' <<<"$result"
-echo 'PACKAGEGUARD_ART: API35 emulator shell-context probe passed; not app admission'
+printf 'PACKAGEGUARD_ART: API%s emulator shell-context probe passed; not app admission\n' "$expected_api"
