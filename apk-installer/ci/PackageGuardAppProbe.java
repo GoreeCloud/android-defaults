@@ -39,8 +39,10 @@ public final class PackageGuardAppProbe extends Instrumentation {
                     android.content.pm.PackageManager.PERMISSION_GRANTED) {
                 throw new IllegalStateException("Unexpected network permission");
             }
-            dir = new File(ctx.getCacheDir(), "synthetic-probe");
-            if (!dir.mkdir()) throw new IllegalStateException("Probe cache already exists");
+            File candidate = new File(ctx.getCacheDir(), "synthetic-probe");
+            if (!candidate.mkdir()) throw new IllegalStateException("Probe cache already exists");
+            // Own this directory only after exclusive creation succeeds.
+            dir = candidate;
             for (String name : FIXTURES) {
                 File target = new File(dir, name);
                 if (!target.createNewFile()) throw new IllegalStateException("Existing fixture");
