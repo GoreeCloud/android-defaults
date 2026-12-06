@@ -57,6 +57,8 @@ jobs:
           python3 apk-installer/ci/test_packageguard_api.py "$candidate"
           python3 apk-installer/ci/prepare_packageguard_art.py "$candidate" "$RUNNER_TEMP/gc-packageguard-art"
           printf 'GC_PACKAGEGUARD_ART_DIGEST=%s\n' "$(sha256sum "$RUNNER_TEMP/gc-packageguard-art/SHA256SUMS" | cut -d' ' -f1)" >> "$GITHUB_ENV"
+          python3 apk-installer/ci/prepare_packageguard_app.py "$candidate" "$RUNNER_TEMP/gc-packageguard-art" "$RUNNER_TEMP/gc-packageguard-app"
+          printf 'GC_PACKAGEGUARD_APP_DIGEST=%s\n' "$(sha256sum "$RUNNER_TEMP/gc-packageguard-app/probe-test.apk" | cut -d' ' -f1)" >> "$GITHUB_ENV"
       - name: Unit tests, debug and instrumentation compile, and lint
         working-directory: apk-installer
         run: gradle :app:testDebugUnitTest :gc-ui-compose:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug --no-daemon
@@ -88,6 +90,7 @@ jobs:
           profile: pixel_6
           script: |
             bash apk-installer/ci/test_packageguard_art.sh
+            bash apk-installer/ci/test_packageguard_app.sh 35
             bash apk-installer/ci/device-smoke.sh
   packageguard-min-api:
     name: PackageGuard API 26 shell-context qualification
@@ -116,6 +119,8 @@ jobs:
           python3 apk-installer/ci/test_packageguard_api.py "$candidate"
           python3 apk-installer/ci/prepare_packageguard_art.py "$candidate" "$RUNNER_TEMP/gc-packageguard-art"
           printf 'GC_PACKAGEGUARD_ART_DIGEST=%s\n' "$(sha256sum "$RUNNER_TEMP/gc-packageguard-art/SHA256SUMS" | cut -d' ' -f1)" >> "$GITHUB_ENV"
+          python3 apk-installer/ci/prepare_packageguard_app.py "$candidate" "$RUNNER_TEMP/gc-packageguard-art" "$RUNNER_TEMP/gc-packageguard-app"
+          printf 'GC_PACKAGEGUARD_APP_DIGEST=%s\n' "$(sha256sum "$RUNNER_TEMP/gc-packageguard-app/probe-test.apk" | cut -d' ' -f1)" >> "$GITHUB_ENV"
       - name: Enable KVM on disposable hosted runner
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -128,4 +133,6 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_6
-          script: bash apk-installer/ci/test_packageguard_art.sh 26
+          script: |
+            bash apk-installer/ci/test_packageguard_art.sh 26
+            bash apk-installer/ci/test_packageguard_app.sh 26
