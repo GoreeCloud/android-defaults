@@ -142,6 +142,17 @@ class BinaryManifestReaderTest {
                 assertEquals("com.example.fixture", graph.packageName)
                 assertEquals(listOf("feature"), graph.featuresInDependencyOrder)
                 assertEquals(listOf("config.en"), graph.configurationsByTarget["feature"])
+                val identities = inspectStagedSplitIdentities(staged)
+                assertEquals(graph, validateSplitIdentityGraph(identities.map { it.descriptor }))
+                assertEquals(staged.candidates.map { it.receipt }, identities.map { it.receipt })
+                val changed = staged.candidates.last().file
+                val bytes = changed.readBytes()
+                bytes[bytes.lastIndex] = (bytes.last().toInt() xor 1).toByte()
+                changed.writeBytes(bytes)
+                assertThrows(IllegalArgumentException::class.java) {
+                    inspectStagedSplitIdentities(staged)
+                }
+
             }
             assertTrue(cache.listFiles()!!.isEmpty())
             assertTrue(source.isFile)
