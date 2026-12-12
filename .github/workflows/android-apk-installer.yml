@@ -65,6 +65,10 @@ jobs:
       - name: Unit tests, debug and instrumentation compile, and lint
         working-directory: apk-installer
         run: gradle :app:testDebugUnitTest :gc-ui-compose:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug --no-daemon
+      - name: Check built APK permission and component contract
+        run: |
+          python3 -B apk-installer/ci/test_audit_app_manifest.py
+          python3 -B apk-installer/ci/audit_app_manifest.py apk-installer/app/build/outputs/apk/debug/app-debug.apk
       - name: Seal and verify the exact disposable APKs
         run: |
           set -euo pipefail
