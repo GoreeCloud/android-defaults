@@ -2,7 +2,6 @@ package com.goreecloud.apkinstaller
 
 /** Test-only diagnostic labels; never an authorization to dismiss a window. */
 internal object FocusDiagnostics {
-    private val focus = Regex("""^\s*mCurrentFocus=Window\{[0-9a-fA-F]+ u[0-9]+ ([^}\r\n]+)}\s*$""")
     private val known = mapOf(
         "NotificationShade" to "notification-shade", "StatusBar" to "status-bar",
         "Keyguard" to "keyguard", "Application Not Responding" to "anr",
@@ -23,7 +22,21 @@ internal object FocusDiagnostics {
         if (matches.size > 1) return "ambiguous"
         val line = matches.singleOrNull() ?: return "unavailable"
         if (line.trim() == "mCurrentFocus=null") return "none"
-        return title(focus.matchEntire(line)?.groupValues?.get(1))
+        // Avoid host-JVM versus Android ICU regex grammar differences entirely.
+        val valueLine = line.trim()
+        val prefix = "mCurrentFocus=Window{"
+        if (!valueLine.startsWith(prefix) || !valueLine.endsWith("}")) return "unavailable"
+        val body = valueLine.substring(prefix.length, valueLine.length - 1)
+        val first = body.indexOf(' ')
+        if (first !in 1..32 || body.take(first).any { it !in "0123456789abcdefABCDEF" })
+            return "unavailable"
+        val second = body.indexOf(' ', first + 1)
+        if (second <= first + 2 || second - first > 12 || body[first + 1] != 'u' ||
+            body.substring(first + 2, second).any { it !in '0'..'9' }) return "unavailable"
+        val name = body.substring(second + 1)
+        if (name.isEmpty() || name.any { it == '}' || it == '\r' || it == '\n' })
+            return "unavailable"
+        return title(name)
     }
     fun label(value: String?): String? = when (value) {
         "Wait" -> "wait"
