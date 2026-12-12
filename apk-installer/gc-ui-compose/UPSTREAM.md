@@ -1,7 +1,7 @@
 # Canonical GoreeCloud UI source snapshot — APK Installer
 
 Source: https://github.com/GoreeCloud/gc-ui
-Pinned upstream commit: `8b06bfb04aef5974fc3b01fb69f6af343aa24cee`
+Pinned upstream commit: `9ed54a850e84b0ded6dfe03d71efe1db07d65e74`
 Upstream module path: `android/material3-expressive/gc-ui-compose/`
 License: MIT; original `LICENSE` copied unmodified.
 
@@ -11,4 +11,4 @@ navigation and palette test sources are copied **without edits**. The
 do not import runtime source from the network at build time. Independent
 AndroidX / Google Maven dependencies retain their upstream licenses.
 
-This snapshot is reused byte-for-byte from the existing monorepo Dialer pinned canonical source. APK Installer uses the Moss accent provisionally; current upstream and distinct visual identity remain to be qualified.
+This snapshot matches the protected upstream main revision byte-for-byte (all six required source checks passed at synchronization). APK Installer retains the Moss accent provisionally. Native consumer qualification and distinct visual identity remain separate gates.
