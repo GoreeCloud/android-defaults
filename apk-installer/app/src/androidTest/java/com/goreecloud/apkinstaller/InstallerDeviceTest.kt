@@ -340,6 +340,13 @@ class InstallerDeviceTest {
         assertTrue(shell("pm path " + fixture).contains("package:"))
         await("Success message visible in installer") { visibleStatus(success) }
         await("Compact completion heading visible") { visibleStatus("Installation complete") }
+        // The existing signed fixture is data-only and has no launch activity.
+        assertEquals(fixture, completedPackageForLaunch(state))
+        assertNull(installedAppLaunchIntent(context, fixture))
+        assertFalse("Non-launchable fixture must not offer Open", visibleStatus("Open"))
+        assertTrue("Choose package remains available", visibleStatus("Choose package"))
+        checkpoint("Non-launchable installed fixture has no Open action")
+
     }
     private fun requireDisposable() {
         assertEquals("true", InstrumentationRegistry.getArguments().getString("disposableEmulator"))
@@ -348,6 +355,17 @@ class InstallerDeviceTest {
     }
 
     @Test fun inboundIntentsAcceptOneGrantedContentUriOnly() {
+        val subject = requireNotNull(SubmissionSubject.from(fixture, "Fixture", "1.0", 1))
+        val success = ScreenState(message = "Android reported successful installation.", subject = subject)
+        assertEquals(fixture, completedPackageForLaunch(success))
+        assertNull(completedPackageForLaunch(success.copy(active = true)))
+        assertNull(completedPackageForLaunch(success.copy(busy = true)))
+        assertNull(completedPackageForLaunch(success.copy(pending = true)))
+        assertNull(completedPackageForLaunch(success.copy(subject = null)))
+        assertNull(completedPackageForLaunch(success.copy(message = "Android reported installation failure or cancellation (status 3).")))
+        // Platform positive resolver control using the installer's own known launcher.
+        assertEquals(context.packageName, installedAppLaunchIntent(context, context.packageName)?.component?.packageName)
+        assertNull(installedAppLaunchIntent(context, "com.goreecloud.apkinstaller.absentfixture"))
         val uri = Uri.parse("content://fixture.test/package.apk")
         val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         assertEquals(uri, IncomingPackage.read(view))
