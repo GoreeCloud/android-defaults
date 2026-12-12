@@ -124,6 +124,56 @@ class InstallerDeviceTest {
         }
     }
 
+    // Diagnostics only: never use these labels to click, dismiss or authorize.
+    private fun displayFocusEvidence(): String {
+        requireDisposable()
+        return runCatching {
+            ParcelFileDescriptor.AutoCloseInputStream(
+                instrumentation.uiAutomation.executeShellCommand("dumpsys window displays")
+            ).use { input ->
+                val data = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(8192)
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    if (n == 0 || data.size() + n > 524288) return@use "unavailable"
+                    data.write(buffer, 0, n)
+                }
+                FocusDiagnostics.dump(data.toString("UTF-8"))
+            }
+        }.getOrDefault("unavailable")
+    }
+
+    private fun focusedSystemEvidence(): String {
+        requireDisposable()
+        return runCatching {
+            val windows = instrumentation.uiAutomation.windows.filter { it.isFocused }
+            val window = windows.singleOrNull() ?: return@runCatching "unavailable"
+            val root = window.root ?: return@runCatching "unavailable"
+            if (window.type != AccessibilityWindowInfo.TYPE_SYSTEM ||
+                root.packageName?.toString() !in setOf("android", "com.android.systemui")) {
+                return@runCatching "not-system"
+            }
+            val labels = sortedSetOf<String>()
+            val queue = ArrayDeque<AccessibilityNodeInfo>()
+            queue.add(root)
+            var count = 0
+            while (queue.isNotEmpty() && count < 128) {
+                val node = queue.removeFirst()
+                count++
+                if (node.packageName?.toString() !in setOf("android", "com.android.systemui")) continue
+                FocusDiagnostics.label(node.text?.toString())?.let(labels::add)
+                FocusDiagnostics.label(node.contentDescription?.toString())?.let(labels::add)
+                for (i in 0 until node.childCount) {
+                    if (count + queue.size >= 128) break
+                    node.getChild(i)?.let(queue::addLast)
+                }
+            }
+            "title=" + FocusDiagnostics.title(window.title?.toString()) +
+                ":labels=" + labels.joinToString(",")
+        }.getOrDefault("unavailable")
+    }
+
     private fun lifecycleSummary(): String {
         requireDisposable()
         val counts = main {
@@ -152,7 +202,8 @@ class InstallerDeviceTest {
         }
         return counts + "; foreground=" + category + "; activityFocus=" + focusedActivity +
             "; interactive=" + power.isInteractive + "; keyguardLocked=" + keyguard.isKeyguardLocked +
-            "; wmFocus=" + (focusedWindowTitle() ?: "unavailable") + "; windows=" + windows
+            "; wmFocus=" + FocusDiagnostics.title(focusedWindowTitle()) + "; displayFocus=" + displayFocusEvidence() +
+            "; systemEvidence=" + focusedSystemEvidence() + "; windows=" + windows
     }
 
     private fun awaitResumed() {
