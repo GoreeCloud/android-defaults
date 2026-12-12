@@ -14,11 +14,13 @@ bundle="${RUNNER_TEMP:?}/gc-apk-bundle"
 bash apk-installer/ci/verify-ci-bundle.sh "$bundle" "${GC_APK_BUNDLE_DIGEST:?}"
 adb_target=(adb -s "$serial")
 fixture=com.goreecloud.apkinstaller.fixture
+launch_fixture=com.goreecloud.apkinstaller.launchfixture
 pkg=com.goreecloud.apkinstaller
 work="$(mktemp -d)"
 cleanup() {
-  "${adb_target[@]}" shell rm -f /data/local/tmp/gc-apk-installer-fixture.apk >/dev/null 2>&1 || true
+  "${adb_target[@]}" shell rm -f /data/local/tmp/gc-apk-installer-fixture.apk /data/local/tmp/gc-apk-installer-launch-fixture.apk >/dev/null 2>&1 || true
   "${adb_target[@]}" uninstall "$fixture" >/dev/null 2>&1 || true
+  "${adb_target[@]}" uninstall "$launch_fixture" >/dev/null 2>&1 || true
   "${adb_target[@]}" shell appops set --user 0 "$pkg" REQUEST_INSTALL_PACKAGES default >/dev/null 2>&1 || true
   rm -rf "$work"
 }
@@ -29,11 +31,16 @@ fi
 if "${adb_target[@]}" shell pm path "$pkg" | grep -q '^package:'; then
   echo "Installer already present; refusing mutation." >&2; exit 2
 fi
+if "${adb_target[@]}" shell pm path "$launch_fixture" | grep -q '^package:'; then
+  echo "Launch fixture already present; refusing mutation." >&2; exit 2
+fi
 trap cleanup EXIT
 "${adb_target[@]}" push "$bundle/fixture.apk" /data/local/tmp/gc-apk-installer-fixture.apk
+"${adb_target[@]}" push "$bundle/launch-fixture.apk" /data/local/tmp/gc-apk-installer-launch-fixture.apk
 "${adb_target[@]}" install -t "$bundle/app.apk"
 "${adb_target[@]}" install -t "$bundle/test.apk"
 "${adb_target[@]}" shell appops set --user 0 "$pkg" REQUEST_INSTALL_PACKAGES deny
 "${adb_target[@]}" shell am instrument -w -r -e disposableEmulator true -e class com.goreecloud.apkinstaller.InstallerDeviceTest,com.goreecloud.apkinstaller.FocusDiagnosticsTest "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$work/results.txt"
 grep -q 'OK (8 tests)' "$work/results.txt"
+grep -Fq 'GC_APK_CHECKPOINT: Open action launched exact newly installed fixture and retained completion' "$work/results.txt"
 ! grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' "$work/results.txt"

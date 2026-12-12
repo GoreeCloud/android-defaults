@@ -42,6 +42,7 @@ jobs:
           umask 077
           mkdir "$RUNNER_TEMP/gc-apk-bundle"
           bash apk-installer/ci/build-fixture.sh "$RUNNER_TEMP/gc-apk-bundle/fixture.apk"
+          bash apk-installer/ci/build-launch-fixture.sh "$RUNNER_TEMP/gc-apk-bundle/launch-fixture.apk"
       - name: PackageGuard host signature controls
         run: python3 apk-installer/ci/test_packageguard_host.py
       - name: PackageGuard host signer-lineage controls
@@ -73,7 +74,7 @@ jobs:
           cp apk-installer/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk "$bundle/test.apk"
           printf '%s\n' "$GITHUB_SHA" > "$bundle/source-commit"
           printf '%s\n' "$GITHUB_RUN_ID" > "$bundle/run-id"
-          (cd "$bundle"; sha256sum app.apk test.apk fixture.apk source-commit run-id > SHA256SUMS)
+          (cd "$bundle"; sha256sum app.apk test.apk fixture.apk launch-fixture.apk source-commit run-id > SHA256SUMS)
           digest=$(sha256sum "$bundle/SHA256SUMS" | cut -d' ' -f1)
           bash apk-installer/ci/verify-ci-bundle.sh "$bundle" "$digest"
           printf 'GC_APK_BUNDLE_DIGEST=%s\n' "$digest" >> "$GITHUB_ENV"

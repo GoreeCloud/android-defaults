@@ -301,6 +301,87 @@ class InstallerDeviceTest {
     // Only after the real callback and package-manager proof: observe natural return
     // or model a normal launcher selection. No task clearing or forced foreground
     // behavior in production. Require the real foreground UI and persistent result.
+    // Only operate the explicit Open action in the focused installer window.
+    private fun clickOpenAction(): Boolean {
+        if (!installerFocused()) return false
+        val root = focusedInstallerRoot() ?: return false
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var visited = 0
+        while (queue.isNotEmpty() && visited++ < 512) {
+            val node = queue.removeFirst()
+            if (node.packageName?.toString() != context.packageName) continue
+            if (node.isVisibleToUser && node.text?.toString() == "Open") {
+                var parent: AccessibilityNodeInfo? = node
+                repeat(8) {
+                    val current = parent ?: return false
+                    if (current.packageName?.toString() != context.packageName) return false
+                    if (current.isEnabled && current.isClickable && current.isVisibleToUser) {
+                        return current.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    }
+                    parent = current.parent
+                }
+                return false
+            }
+            for (i in 0 until node.childCount) {
+                if (visited + queue.size >= 512) break
+                node.getChild(i)?.let(queue::addLast)
+            }
+        }
+        return false
+    }
+
+    private fun qualifyOpenAction(file: File, uri: Uri) {
+        requireDisposable()
+        val launchFixture = "com.goreecloud.apkinstaller.launchfixture"
+        assertFalse(shell("pm path " + launchFixture).contains("package:"))
+        ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(
+            "cat /data/local/tmp/gc-apk-installer-launch-fixture.apk")).use { input ->
+            file.outputStream().use { output -> copyBounded(input, output, 2L * 1024 * 1024) }
+        }
+        val view = Intent(Intent.ACTION_VIEW).setClass(context, MainActivity::class.java)
+            .setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        onResumedActivity { it.startActivity(view) }
+        await("Launchable fixture inspected") { InstallController.state.value.preview?.packageName == launchFixture }
+        assertTrue(context.packageManager.packageInstaller.mySessions.isEmpty())
+        ensureFocusedInstaller("Installer focused before launch fixture submission")
+        onResumedActivity { InstallController.install(context) }
+        await("Launch fixture native confirmation ticket") { InstallController.state.value.pending }
+        continueFromFocusedInstaller()
+        clickSystemButton("Install")
+        await("Launch fixture Android success callback") {
+            val state = InstallController.state.value
+            completedPackageForLaunch(state) == launchFixture
+        }
+        assertTrue(shell("pm path " + launchFixture).contains("package:"))
+        // Do not click Android's Open; use Done or an ordinary launcher return.
+        val deadline = SystemClock.elapsedRealtime() + 5000L
+        var dismissed = false
+        while (!resumed() && SystemClock.elapsedRealtime() < deadline) {
+            if (!dismissed) dismissed = tryClickSystemButton("Done")
+            SystemClock.sleep(200)
+        }
+        ensureFocusedInstaller("Installer focused before explicit Open")
+        await("Open and alternative intake visible") {
+            visibleStatus("Open") && visibleStatus("Choose another package")
+        }
+        assertTrue("No outstanding session before Open", context.packageManager.packageInstaller.mySessions.isEmpty())
+        assertTrue("Explicit installer Open action", clickOpenAction())
+        await("Newly installed fixture visibly launched") {
+            val root = instrumentation.uiAutomation.rootInActiveWindow
+            root?.packageName?.toString() == launchFixture &&
+                root.findAccessibilityNodeInfosByText("GoreeCloud launch fixture opened")
+                    .any { it.isVisibleToUser && it.packageName?.toString() == launchFixture &&
+                        it.text?.toString() == "GoreeCloud launch fixture opened" }
+        }
+        assertEquals(launchFixture, completedPackageForLaunch(InstallController.state.value))
+        ensureFocusedInstaller("Installer returned with successful launch result")
+        await("Open remains visible after return") { visibleStatus("Open") }
+        onResumedActivity { InstallController.clear(context) }
+        assertNull(completedPackageForLaunch(InstallController.state.value))
+        checkpoint("Open action launched exact newly installed fixture and retained completion")
+    }
+
     private fun returnAfterSuccess() {
         requireDisposable()
         val deadline = SystemClock.elapsedRealtime() + 5000L
@@ -478,6 +559,7 @@ class InstallerDeviceTest {
             assertFalse(listOf("submitted_package", "submitted_label", "submitted_version", "submitted_code").any(cleared::contains))
             assertFalse(cleared.contains("status"))
             checkpoint("Successful submission record dismissed and removed")
+            qualifyOpenAction(file, uri)
             checkpoint("Ready for activity teardown")
         } catch (failure: Throwable) {
             primaryFailure = failure

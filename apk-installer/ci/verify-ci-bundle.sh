@@ -11,17 +11,17 @@ cd "$bundle"
 # Reject additional entries, nonregular files and symlinks before using any file.
 shopt -s dotglob nullglob
 entries=(*)
-[[ ${#entries[@]} == 6 ]] || { echo "Unexpected bundle entry count." >&2; exit 2; }
-for name in app.apk test.apk fixture.apk source-commit run-id SHA256SUMS; do
+[[ ${#entries[@]} == 7 ]] || { echo "Unexpected bundle entry count." >&2; exit 2; }
+for name in app.apk test.apk fixture.apk launch-fixture.apk source-commit run-id SHA256SUMS; do
   [[ -f "$name" && ! -L "$name" && -s "$name" ]] || exit 2
 done
 [[ "$(stat -c %s SHA256SUMS)" -le 512 && "$(stat -c %s source-commit)" == 41 && "$(stat -c %s run-id)" -le 32 ]] || exit 2
-for name in app.apk test.apk fixture.apk; do
+for name in app.apk test.apk fixture.apk launch-fixture.apk; do
   [[ "$(stat -c %s "$name")" -le 134217728 ]] || exit 2
 done
 [[ "$(sha256sum SHA256SUMS | cut -d' ' -f1)" == "$expected" ]] || exit 2
 # Compare a freshly generated manifest, rather than accepting paths from an artifact.
-sha256sum app.apk test.apk fixture.apk source-commit run-id | cmp - SHA256SUMS
+sha256sum app.apk test.apk fixture.apk launch-fixture.apk source-commit run-id | cmp - SHA256SUMS
 printf '%s\n' "$GITHUB_SHA" | cmp - source-commit
 printf '%s\n' "$GITHUB_RUN_ID" | cmp - run-id
 tools="$ANDROID_HOME/build-tools/36.0.0"
@@ -34,7 +34,8 @@ signer() {
 app_cert=$(signer app.apk)
 test_cert=$(signer test.apk)
 fixture_cert=$(signer fixture.apk)
-[[ "$app_cert" == "$test_cert" && "$fixture_cert" != "$app_cert" ]] || exit 2
+launch_cert=$(signer launch-fixture.apk)
+[[ "$app_cert" == "$test_cert" && "$fixture_cert" != "$app_cert" && "$launch_cert" != "$app_cert" && "$launch_cert" != "$fixture_cert" ]] || exit 2
 "$tools/aapt" dump badging app.apk | grep -F "package: name='com.goreecloud.apkinstaller'"
 "$tools/aapt" dump badging test.apk | grep -F "package: name='com.goreecloud.apkinstaller.test'"
 "$tools/aapt" dump badging fixture.apk | grep -F "package: name='com.goreecloud.apkinstaller.fixture'"
@@ -42,4 +43,12 @@ fixture_entries=$(unzip -Z1 fixture.apk)
 if grep -Eq '(^classes.*\.dex$|^lib/)' <<< "$fixture_entries"; then exit 2; fi
 fixture_permissions=$("$tools/aapt" dump permissions fixture.apk)
 if grep -Fq 'uses-permission:' <<< "$fixture_permissions"; then exit 2; fi
+"$tools/aapt" dump badging launch-fixture.apk | grep -F "package: name='com.goreecloud.apkinstaller.launchfixture'"
+"$tools/aapt" dump badging launch-fixture.apk | grep -F "launchable-activity: name='com.goreecloud.apkinstaller.launchfixture.LaunchActivity'"
+launch_entries=$(unzip -Z1 launch-fixture.apk)
+[[ "$(grep -Ec '^classes.*\.dex$' <<< "$launch_entries")" == 1 ]]
+grep -Fxq classes.dex <<< "$launch_entries"
+! grep -Eq '^lib/' <<< "$launch_entries"
+launch_permissions=$("$tools/aapt" dump permissions launch-fixture.apk)
+! grep -Fq 'uses-permission:' <<< "$launch_permissions"
 echo "Verified exact prerequisite APKs, source/run identity, separate inert fixture signer and checksums."
