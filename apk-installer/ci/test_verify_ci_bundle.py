@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 VERIFIER = Path(__file__).resolve().with_name("verify-ci-bundle.sh")
-NAMES = ("app.apk", "test.apk", "fixture.apk", "source-commit", "run-id")
+NAMES = ("app.apk", "test.apk", "fixture.apk", "launch-fixture.apk", "source-commit", "run-id")
 
 
 class BundleRejectionTests(unittest.TestCase):
@@ -18,7 +18,7 @@ class BundleRejectionTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.bundle = self.root / "bundle"
         self.bundle.mkdir()
-        for name in NAMES[:3]:
+        for name in NAMES[:4]:
             (self.bundle / name).write_bytes(b"synthetic test bytes only")
         (self.bundle / "source-commit").write_text("a" * 40 + "\n")
         (self.bundle / "run-id").write_text("123\n")
@@ -55,6 +55,19 @@ class BundleRejectionTests(unittest.TestCase):
     def test_valid_metadata_reaches_signer_control(self):
         self.assertNotEqual(self.invoke(self.digest).returncode, 0)
         self.assertTrue(self.marker.exists(), "Control must reach stub signer")
+
+    def test_missing_launch_fixture(self):
+        (self.bundle / "launch-fixture.apk").unlink()
+        self.reject()
+
+    def test_changed_launch_fixture(self):
+        (self.bundle / "launch-fixture.apk").write_bytes(b"tampered launch fixture")
+        self.reject()
+
+    def test_symlink_launch_fixture(self):
+        (self.bundle / "launch-fixture.apk").unlink()
+        (self.bundle / "launch-fixture.apk").symlink_to("fixture.apk")
+        self.reject()
 
     def test_wrong_digest(self):
         self.reject("0" * 64)

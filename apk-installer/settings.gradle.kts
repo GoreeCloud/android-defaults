@@ -1,12 +1,16 @@
 pluginManagement {
+    resolutionStrategy {
+        eachPlugin {
+            if (requested.id.id == "org.jetbrains.kotlin.plugin.compose" && requested.version == "2.2.10") {
+                useModule("org.jetbrains.kotlin:compose-compiler-gradle-plugin:2.2.10")
+            }
+        }
+    }
     repositories {
-        // Exact marker is published in Maven Central. Do not probe Google or
-        // the plugin portal for this coordinate; keep the original version pin.
         exclusiveContent {
             forRepository { mavenCentral() }
             filter {
-                includeModule("org.jetbrains.kotlin.plugin.compose",
-                    "org.jetbrains.kotlin.plugin.compose.gradle.plugin")
+                includeModule("org.jetbrains.kotlin", "compose-compiler-gradle-plugin")
             }
         }
         google()
