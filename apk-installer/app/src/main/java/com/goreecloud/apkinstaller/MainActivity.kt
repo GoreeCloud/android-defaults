@@ -31,6 +31,7 @@ import com.goreecloud.ui.material3.GoreeAccent
 import com.goreecloud.ui.material3.GoreeCloudExpressiveTheme
 
 class MainActivity : ComponentActivity() {
+    private var launchRefresh by mutableIntStateOf(0)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -51,6 +52,11 @@ class MainActivity : ComponentActivity() {
                 val terminalResult = idle && state.preview == null && state.archive == null &&
                     (state.message == "Android reported successful installation." ||
                         state.message.startsWith("Android reported installation failure or cancellation"))
+                val completedPackage = completedPackageForLaunch(state)
+                var openError by remember(completedPackage) { mutableStateOf(false) }
+                val canOpen = remember(completedPackage, launchRefresh) {
+                    completedPackage?.let { installedAppLaunchIntent(this@MainActivity, it) != null } == true
+                }
                 val install = {
                     launchError = false
                     if (!packageManager.canRequestPackageInstalls()) {
@@ -79,6 +85,14 @@ class MainActivity : ComponentActivity() {
                                 if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                                 if (terminalResult && state.message == "Android reported successful installation.") {
                                     SuccessfulInstallation(state.message)
+                                    if (openError) {
+                                        Text("Cannot open this app. It may have been removed, disabled, or restricted by Android.",
+                                            color = MaterialTheme.colorScheme.error)
+                                    } else if (completedPackage != null && !canOpen) {
+                                        Text("No launchable app is available to APK Installer.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
                                 } else {
                                     Text(state.message, style = if (terminalResult) MaterialTheme.typography.titleLarge
                                         else MaterialTheme.typography.bodyLarge,
@@ -209,6 +223,14 @@ class MainActivity : ComponentActivity() {
                                         textAlign = TextAlign.Center,
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    completedPackage != null && canOpen -> {
+                                        Button(onClick = {
+                                            openError = !openCompletedApp(this@MainActivity, completedPackage)
+                                            if (openError) launchRefresh++
+                                        }, modifier = Modifier.fillMaxWidth()) { Text("Open") }
+                                        OutlinedButton(onClick = choosePackage,
+                                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("Choose another package") }
+                                    }
                                     else -> Button(onClick = choosePackage, enabled = idle,
                                         modifier = Modifier.fillMaxWidth()) { Text("Choose package") }
                                 }
@@ -230,6 +252,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        launchRefresh++
         InstallController.refreshInstallPermission(applicationContext)
     }
 
