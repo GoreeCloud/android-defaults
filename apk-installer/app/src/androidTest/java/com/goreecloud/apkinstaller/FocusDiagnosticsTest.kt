@@ -14,6 +14,17 @@ class FocusDiagnosticsTest {
         assertEquals("none", FocusDiagnostics.dump("mCurrentFocus=null"))
         assertEquals("unavailable", FocusDiagnostics.dump("mCurrentFocus=Window{invalid}"))
         assertEquals("unavailable", FocusDiagnostics.dump(null))
+        for (invalid in listOf(
+            "mCurrentFocus=Window{zz u0 NotificationShade}",
+            "mCurrentFocus=Window{ab ux NotificationShade}",
+            "mCurrentFocus=Window{ab u NotificationShade}",
+            "mCurrentFocus=Window{ab u0 NotificationShade}}",
+            "mCurrentFocus=Window{ab u0 }",
+            "mCurrentFocus=Window{ab u0 NotificationShade} trailing"
+        )) assertEquals("unavailable", FocusDiagnostics.dump(invalid))
+        assertEquals("installer", FocusDiagnostics.dump(
+            "  mCurrentFocus=Window{AB12 u10 com.goreecloud.apkinstaller/.MainActivity}  "))
+
     }
     @Test fun neverReturnsUnknownPrivateText() {
         assertEquals("unknown", FocusDiagnostics.title("personal dialog content"))
