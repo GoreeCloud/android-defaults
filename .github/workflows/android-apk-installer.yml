@@ -46,6 +46,8 @@ jobs:
         run: python3 apk-installer/ci/test_packageguard_host.py
       - name: PackageGuard host signer-lineage controls
         run: python3 apk-installer/ci/test_packageguard_lineage.py
+      - name: PackageGuard host split-set signer controls
+        run: python3 -B apk-installer/ci/test_packageguard_split_set.py
       - name: Pinned PackageGuard candidate JVM and ART preparation
         run: |
           set -euo pipefail
